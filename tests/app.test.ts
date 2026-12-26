@@ -451,3 +451,9 @@ test("실행은 됐는데 기록만 실패하면 실패로 알리지 않고, 나
   expect(await run(["runs"])).toBe("done");
   expect(await run(["runs", "approvals"])).toBe("unknown");
 });
+
+test("다른 기기만 로그아웃하고 지금 기기는 그대로 둔다", async () => {
+  expect((await h.call("POST", "/logout/others")).status).toBe(200);
+  expect(h.supabase.logouts.at(-1)).toBe("others");
+  expect((await h.call("GET", "/chats")).status).toBe(200);
+});

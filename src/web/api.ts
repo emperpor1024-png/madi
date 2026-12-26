@@ -33,6 +33,7 @@ const json = async <T>(method: string, path: string, body?: object): Promise<T> 
 export const api = {
   login: (email: string, password: string) => json("POST", "/login", { email, password }),
   logout: () => json("POST", "/logout"),
+  logoutOthers: () => json("POST", "/logout/others"),
   chats: () => json<Chat[]>("GET", "/chats"),
   chat: (id: string) => json<{ working: boolean; messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
   notes: () => json<Note[]>("GET", "/notes"),

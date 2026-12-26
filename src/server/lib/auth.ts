@@ -51,14 +51,23 @@ export async function login(c: Context<App>, email: string, password: string) {
   storeTokens(c, tokens);
 }
 
+async function endSessions(env: Env, token: string, scope: "local" | "others"): Promise<boolean> {
+  const response = await fetch(`${env.SUPABASE_URL}/auth/v1/logout?scope=${scope}`, {
+    method: "POST",
+    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  return !!response?.ok;
+}
+
+/** 잃어버린 기기를 끊는다. 이미 받은 접근 토큰은 길어야 한 시간 뒤에 끝난다. */
+export async function logoutOthers(env: Env, session: Session) {
+  if (!(await endSessions(env, session.accessToken, "others"))) throw new UserError("다른 기기를 로그아웃하지 못했습니다. 잠시 후 다시 해 주세요.", 502);
+}
+
 export async function logout(c: Context<App>) {
   const token = getCookie(c, ACCESS);
-  if (token) {
-    await fetch(`${c.env.SUPABASE_URL}/auth/v1/logout?scope=local`, {
-      method: "POST",
-      headers: { apikey: c.env.SUPABASE_PUBLISHABLE_KEY, authorization: `Bearer ${token}` },
-    }).catch(() => undefined);
-  }
+  if (token) await endSessions(c.env, token, "local");
   for (const name of [ACCESS, REFRESH]) deleteCookie(c, name, { path: "/", secure: true });
 }
 

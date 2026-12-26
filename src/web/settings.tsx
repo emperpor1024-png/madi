@@ -31,8 +31,24 @@ export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
       <h2>검색 키</h2>
       {section("search")}
       <p class="hint">키는 암호화해 서버에만 저장합니다. 저장한 뒤에는 다시 볼 수 없습니다.</p>
+      <h2>로그인</h2>
+      <LogoutOthers />
       <button class="plain" onClick={() => api.logout().finally(onSignedOut)}>로그아웃</button>
     </Page>
+  );
+}
+
+function LogoutOthers() {
+  const { busy, error, run } = useAction();
+  const [done, setDone] = useState(false);
+  return (
+    <>
+      <button class="plain" disabled={busy || done} onClick={() => run(async () => { await api.logoutOthers(); setDone(true); })}>
+        {done ? "다른 기기를 모두 로그아웃했습니다" : "다른 기기 모두 로그아웃"}
+      </button>
+      <p class="hint">기기를 잃어버렸을 때 씁니다. 그 기기는 길어야 한 시간 안에 끊깁니다.</p>
+      {error && <p class="error" role="alert">{error}</p>}
+    </>
   );
 }
 

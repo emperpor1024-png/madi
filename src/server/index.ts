@@ -7,7 +7,7 @@ import { ConnectionExpired } from "./connections/google";
 import { Connections } from "./connections/store";
 import { Gate } from "./engine/gate";
 import { openTurn } from "./engine/turn";
-import { login, logout, requireSession } from "./lib/auth";
+import { login, logout, logoutOthers, requireSession } from "./lib/auth";
 import { Db } from "./lib/db";
 import { type App, missingSettings } from "./lib/env";
 import { publicMessage, UserError } from "./lib/errors";
@@ -97,6 +97,11 @@ app.get("/oauth/google/callback", async (c) => {
 app.use(async (c, next) => {
   c.set("session", await requireSession(c));
   await next();
+});
+
+app.post("/logout/others", async (c) => {
+  await logoutOthers(c.env, c.get("session"));
+  return c.json({ ok: true });
 });
 
 app.get("/chats", async (c) =>

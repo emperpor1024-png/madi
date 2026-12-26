@@ -17,6 +17,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
   const jwk = { ...(await exportJWK(publicKey)), kid: "test", alg: "ES256", use: "sig" };
   const sharedSecret = crypto.getRandomValues(new Uint8Array(32));
   let refresh = 0;
+  const logouts: string[] = [];
 
   const sign = (sub: string, seconds: number) =>
     new SignJWT({ role: "authenticated" }).setProtectedHeader({ alg: "ES256", kid: "test" }).setSubject(sub)
@@ -29,7 +30,10 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
 
   async function auth(request: Request, url: URL): Promise<Response> {
     if (url.pathname.endsWith("/jwks.json")) return Response.json({ keys: [jwk] });
-    if (url.pathname.endsWith("/logout")) return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/logout")) {
+      logouts.push(url.searchParams.get("scope")!);
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname.endsWith("/user")) {
       const token = request.headers.get("authorization")!.replace("Bearer ", "");
       const valid = await jwtVerify(token, sharedSecret).then(() => true, () => false);
@@ -103,6 +107,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
 
   return {
     sign,
+    logouts,
     signShared,
     handle(request: Request): Promise<Response> {
       const url = new URL(request.url);
