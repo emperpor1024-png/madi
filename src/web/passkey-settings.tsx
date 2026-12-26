@@ -37,7 +37,7 @@ export function Devices() {
       <p class="hint">{!data.ready
         ? "Supabase의 Authentication > Passkeys에서 켜면 쓸 수 있습니다."
         : data.only
-          ? "등록한 기기로만 새로 로그인할 수 있습니다. 이미 로그인한 기기는 그대로입니다. iPhone에 등록한 것은 iCloud 키체인을 따라 같은 Apple 계정의 기기에서도 쓸 수 있습니다."
+          ? "마디에는 등록한 기기로만 새로 로그인할 수 있습니다. 이미 로그인한 기기는 그대로입니다. iPhone에 등록한 것은 iCloud 키체인을 따라 같은 Apple 계정의 기기에서도 쓸 수 있습니다."
           : "등록한 뒤 한 번 확인하면 비밀번호 로그인이 막힙니다."}</p>
       {error && <p class="error" role="alert">{error}</p>}
     </section>

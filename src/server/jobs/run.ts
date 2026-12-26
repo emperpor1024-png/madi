@@ -211,7 +211,11 @@ async function newIssues(job: Row, ctx: ToolContext, now: number): Promise<Resul
     // 한 쪽이 모두 이미 본 것이면 같은 자리를 맴돌지 않게 1초 넘어간다.
     checked: !again ? now - OVERLAP_MS : fresh.length ? last : last + 1000,
   };
-  if (!fresh.length) return { text: null, ...rest };
+  if (!fresh.length) {
+    // 읽을 수 있는 만큼이 모두 같은 1초면 그 뒤에 더 있어도 읽을 방법이 없다. 조용히 넘기지 않고 알린다.
+    const cut = data.length === ISSUE_PAGE * ISSUE_PAGES;
+    return { text: cut ? `${job.detail}에서 한꺼번에 바뀐 것이 너무 많아 일부는 확인하지 못했을 수 있습니다. GitHub에서 확인해 주세요.` : null, ...rest };
+  }
   return {
     ...rest,
     text: fresh.map((i) => `- ${i.pull_request ? "PR" : "이슈"} #${i.number} ${i.title}${i.state === "closed" ? " (닫힘)" : ""}`).join("\n"),

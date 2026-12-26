@@ -497,6 +497,21 @@ test("같은 1초에 서른 건이 넘게 바뀌어도 쪽 경계에서 빠지�
   expect(numbers.sort((a, b) => a - b)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1));
 });
 
+test("같은 1초에 읽을 수 있는 것보다 많이 바뀌면, 빠졌을 수 있다고 알린다", async () => {
+  await add({ repeat: "interval", what: "github_changes", title: "앱", repo: "me/app" });
+  const updated_at = new Date().toISOString().replace(/\.\d+/, "");
+  h.services.issues = Array.from({ length: 160 }, (_, i) => ({ number: i + 1, title: "x", state: "open", html_url: "https://github.com/x", updated_at }));
+  await h.pool.query("update jobs set checked_until = now() - interval '1 minute'");
+  for (let i = 0; i < 4; i++) {
+    await due();
+    await h.tick();
+  }
+  const texts = (await jobMessages()).map((m) => m.content);
+  expect(texts).toHaveLength(2);
+  expect(texts[0]!.split("\n")).toHaveLength(150);
+  expect(texts[1]).toContain("일부는 확인하지 못했을 수 있습니다");
+});
+
 test("메일이 천 건을 넘어도 막히지 않고, 기간을 나눠 모두 한 번씩 알린다", async () => {
   await add({ repeat: "interval", what: "new_mail", title: "새 메일" });
   const now = Math.floor(Date.now() / 1000);
