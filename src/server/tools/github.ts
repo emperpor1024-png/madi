@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { githubGet, githubPost } from "../connections/github";
-import { defineTool, type ToolContext, type ToolResult } from "../engine/tool";
+import { defineTool, sameAccount, type ToolContext, type ToolResult } from "../engine/tool";
 
 const repo = z.string().regex(/^([\w.-]{1,100}\/)?[\w.-]{1,100}$/).refine((r) => !r.split("/").some((s) => /^\.+$/.test(s)))
   .describe("주인/이름. 사용자 자신의 저장소면 이름만 써도 된다. 예: octocat/hello, hello");
@@ -126,14 +126,17 @@ export const githubIssue = defineTool({
     return {
       title: "이 이슈를 올릴까요?",
       fields: [
+        { label: "올리는 계정", value: account },
         { label: "저장소", value: `${data.full_name} (${data.private ? "비공개" : "공개. 누구나 볼 수 있습니다"})` },
         { label: "제목", value: title }, { label: "내용", value: body },
       ],
       confirm: "올리기",
+      pinned: account,
     };
   },
   async run({ repo: name, title, body }, ctx) {
     const { token, account } = await ctx.access("github");
+    sameAccount(account, ctx);
     return issuePosted(await githubPost<Issue>(token, `/repos/${fullName(name, account)}/issues`, { title, body: signed(body, ctx) }));
   },
   async verify({ repo: name }, ctx) {
@@ -157,12 +160,14 @@ export const githubComment = defineTool({
     const { data } = await githubGet<Issue>(token, `/repos/${full}/issues/${number}`);
     return {
       title: "이 댓글을 달까요?",
-      fields: [{ label: "어디에", value: `${full} #${number}\n${data.title}` }, { label: "내용", value: body }],
+      fields: [{ label: "올리는 계정", value: account }, { label: "어디에", value: `${full} #${number}\n${data.title}` }, { label: "내용", value: body }],
       confirm: "댓글 달기",
+      pinned: account,
     };
   },
   async run({ repo: name, number, body }, ctx) {
     const { token, account } = await ctx.access("github");
+    sameAccount(account, ctx);
     const comment = await githubPost<Comment>(token, `/repos/${fullName(name, account)}/issues/${number}/comments`, { body: signed(body, ctx) });
     return commentPosted(number, comment.html_url);
   },

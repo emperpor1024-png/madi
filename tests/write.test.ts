@@ -125,6 +125,22 @@ test("나에게 보내 달라고 하면 연결한 주소로 바꿔 보여 주고
   expect(h.services.sent).toHaveLength(1);
 });
 
+test("일정 수정과 GitHub 글도 카드를 만든 계정으로만 나간다", async () => {
+  const original = { id: "event1", etag: '"1"', summary: "회의", start: { date: "2027-01-05" }, end: { date: "2027-01-06" } };
+  h.services.events.event1 = original;
+  const cards = [
+    (await ask("edit_event", { id: "event1", title: "바뀜" })).approval,
+    (await ask("github_create_issue", { repo: "me/app", title: "x", body: "x" })).approval,
+    (await ask("github_comment", { repo: "me/app", number: 1, body: "x" })).approval,
+  ];
+  expect(field(cards[1], "올리는 계정")).toBe("me-gh");
+  await h.pool.query("update connections set account = 'other'");
+  for (const card of cards) expect((await approve(card)).approval).toMatchObject({ status: "failed", error: expect.stringContaining("계정이 바뀌어") });
+  await h.pool.query("update connections set account = case provider when 'google' then 'me@gmail.com' else 'me-gh' end");
+  expect(h.services.events.event1).toEqual(original);
+  expect(h.services.posts).toHaveLength(0);
+});
+
 test("초안은 바로 저장하고 보내지 않는다", async () => {
   const { approval, result } = await ask("save_draft", { subject: "초안", body: "나중에" });
   expect(approval).toBeUndefined();

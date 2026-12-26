@@ -221,7 +221,7 @@ export const editEvent = defineTool({
     description: text.optional(),
   }),
   async preview(args, ctx) {
-    const { token } = await writable(ctx);
+    const { token, account } = await writable(ctx);
     const now = await googleGet<Event>(token, eventPath(args.calendar_id, args.id));
     const change = patch(args);
     const compare = (label: string, before: string | undefined, after: string | undefined) =>
@@ -245,13 +245,16 @@ export const editEvent = defineTool({
         ...(others ? [{ label: "참석자", value: `${others}명. 마디가 따로 알리지 않습니다.` }] : []),
       ],
       confirm: "고치기",
-      pinned: now.etag,
+      // 고칠 계정과, 카드에 보인 그대로의 일정에만 쓰게 둘 다 묶는다.
+      pinned: `${account}\n${now.etag}`,
     };
   },
   async run(args, ctx) {
-    const { token } = await writable(ctx);
+    const { token, account } = await writable(ctx);
+    const [pinned, etag] = (ctx.pinned ?? "").split("\n") as [string, string];
+    sameAccount(account, { ...ctx, pinned });
     const event = await googleWrite<Event>(token, "PATCH", `${eventPath(args.calendar_id, args.id)}?sendUpdates=none`,
-      { ...patch(args), extendedProperties: { private: { madi: ctx.approvalId } } }, { "if-match": ctx.pinned! });
+      { ...patch(args), extendedProperties: { private: { madi: ctx.approvalId } } }, { "if-match": etag });
     return written(event, "일정을 고쳤습니다.");
   },
   async verify(args, ctx) {
