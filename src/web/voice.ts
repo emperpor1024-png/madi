@@ -160,14 +160,15 @@ export const myVoice = () => {
 };
 export const saveVoice = (uri: string) => localStorage.setItem(VOICE_KEY, uri);
 
-const PITCH_KEY = "madi-pitch";
+/** 목소리마다 원래 높이가 달라 따로 기억한다. */
+const pitchKey = () => `madi-pitch:${myVoice()?.voiceURI ?? ""}`;
 export const pitch = {
   /** 차분한 남자 목소리는 120Hz쯤이다. 200Hz쯤인 여자 목소리는 그만큼 낮추고, 남자 목소리는 거의 그대로 둔다. */
   mine: () => {
     const voice = myVoice();
-    return Number(localStorage.getItem(PITCH_KEY)) || (voice && MALE.test(voice.name) ? 0.95 : 0.6);
+    return Number(localStorage.getItem(pitchKey())) || (voice && MALE.test(voice.name) ? 0.95 : 0.6);
   },
-  save: (value: number) => localStorage.setItem(PITCH_KEY, String(value)),
+  save: (value: number) => localStorage.setItem(pitchKey(), String(value)),
 };
 
 /** 문장 사이에 쉬는 시간. 목소리마다 끝에 조금 쉬는 것과 합쳐 0.5초쯤 된다. */
@@ -185,9 +186,17 @@ export async function speak(text: string): Promise<void> {
   if (!text || !("speechSynthesis" in window)) return;
   hush();
   const mine = speaking;
-  for (const [i, sentence] of text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).entries()) {
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
+  for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
-    if (mine !== speaking || !(await say(sentence))) return;
+    if (mine !== speaking) return;
+    if (await say(sentence)) continue;
+    // 한 문장이 막혔다고 뒤를 조용히 빠뜨리지 않는다. 남은 것을 한 번에 이어 읽어 본다.
+    if (i && mine === speaking) {
+      speechSynthesis.cancel();
+      await say(sentences.slice(i).join(" "));
+    }
+    return;
   }
 }
 
