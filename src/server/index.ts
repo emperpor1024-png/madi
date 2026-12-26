@@ -1,18 +1,22 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import type { Approval, Chat, ChatEvent, Memory, Message, MessageMeta, Note, Settings } from "../shared/types";
+import type { Approval, Chat, ChatEvent, Job, JobView, Memory, Message, MessageMeta, Note, Run, Settings } from "../shared/types";
 import { answer, DEFAULT_SETTINGS } from "./engine/chat";
 import { ConnectionExpired } from "./connections/google";
 import { Connections } from "./connections/store";
 import { Gate } from "./engine/gate";
 import { openTurn } from "./engine/turn";
+import { Push } from "./jobs/push";
+import { tick } from "./jobs/run";
+import { nextRun, scheduleText } from "./jobs/schedule";
 import { login, logout, logoutOthers, requireSession } from "./lib/auth";
 import { Db } from "./lib/db";
-import { type App, missingSettings } from "./lib/env";
+import { type App, type Env, missingSettings } from "./lib/env";
 import { publicMessage, UserError } from "./lib/errors";
 import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
+import { checkRoom } from "./tools/jobs";
 
 const app = new Hono<App>().basePath("/api");
 
@@ -56,7 +60,7 @@ function services(c: Context<App>) {
   const gate = new Gate(TOOLS, server, {
     userId, db, secret: (provider) => keys.reveal(provider), access: (provider) => connections.access(provider),
   });
-  return { db, keys, gate, connections };
+  return { db, keys, gate, connections, push: new Push(c.env, server, userId) };
 }
 
 const OAUTH_COOKIE = "__Host-madi_oauth";
@@ -259,6 +263,78 @@ app.put("/settings", async (c) => {
   return c.json(settings);
 });
 
+const viewJob = (job: Job): JobView => ({ ...job, when: scheduleText(job) });
+const listAllJobs = async (db: Db) => (await db.select<Job>("jobs", {
+  select: "id,kind,title,detail,every_minutes,at_time,weekdays,run_date,enabled,next_run_at,last_run_at,last_status,last_error,chat_id",
+  order: "created_at.desc", limit: 100,
+})).map(viewJob);
+
+app.get("/jobs", async (c) => c.json(await listAllJobs(services(c).db)));
+
+// 화면에서 본인이 직접 누르는 켜기, 끄기, 지금 하기다.
+app.put("/jobs/:id", async (c) => {
+  const { action } = await body(c, z.object({ action: z.enum(["on", "off", "now"]) }));
+  const { db } = services(c);
+  const jobs = await listAllJobs(db);
+  const job = jobs.find((j) => j.id === id(c));
+  if (!job) throw new UserError("그 자동 작업을 찾을 수 없습니다.", 404);
+  if (action === "off") await db.update("jobs", { id: `eq.${job.id}` }, { enabled: false });
+  else {
+    if (!job.enabled) checkRoom(jobs, job);
+    const next = action === "now" ? Date.now() : nextRun(job, Date.now());
+    if (!next) throw new UserError("이미 지난 때입니다. 새로 만들어 주세요.");
+    await db.update("jobs", { id: `eq.${job.id}` }, { enabled: true, next_run_at: new Date(next).toISOString() });
+  }
+  return c.json(await listAllJobs(db));
+});
+
+app.delete("/jobs/:id", async (c) => {
+  const { db } = services(c);
+  await db.delete("jobs", { id: `eq.${id(c)}` });
+  return c.json(await listAllJobs(db));
+});
+
+const JOB_LABELS: Record<string, string> = {
+  job_remind: "예약 알림", job_brief: "예약 정리", job_watch: "변동 확인", job_mail: "새 메일 확인", job_github: "GitHub 변동 확인",
+};
+
+app.get("/runs", async (c) => {
+  const rows = await services(c).db.select<{
+    id: string; tool: string; status: Run["status"]; output: { summary?: string } | null; error: string | null; approval_id: string | null; started_at: string;
+  }>("runs", { select: "id,tool,status,output,error,approval_id,started_at", order: "started_at.desc", limit: 100 });
+  return c.json(rows.map((r): Run => ({
+    id: r.id, label: JOB_LABELS[r.tool] ?? TOOLS.find((t) => t.name === r.tool)?.label ?? r.tool, status: r.status,
+    summary: r.error ?? r.output?.summary ?? "", approved: !!r.approval_id, started_at: r.started_at,
+  })));
+});
+
+app.get("/push", async (c) => c.json({ key: await services(c).push.publicKey() }));
+
+const Endpoint = z.object({ endpoint: z.string().max(1000) });
+
+app.post("/push", async (c) => {
+  const { endpoint } = await body(c, Endpoint);
+  const { push } = services(c);
+  await push.subscribe(endpoint, new URL(c.req.url).origin);
+  const devices = await push.alert("알림을 켰습니다", "앞으로 이렇게 알려 드립니다.", null);
+  if (!devices) throw new UserError("시험 알림을 보내지 못했습니다. 잠시 후 다시 해 주세요.", 502);
+  return c.json({ ok: true });
+});
+
+app.delete("/push", async (c) => {
+  await services(c).push.unsubscribe((await body(c, Endpoint)).endpoint);
+  return c.json({ ok: true });
+});
+
+// 신호를 받은 기기가 보여 줄 내용을 가져간다.
+app.post("/alerts/take", async (c) =>
+  c.json((await services(c).push.take()).map(({ id, title, body, chat_id }) => ({ id, title, body, chat_id }))));
+
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(_event: unknown, env: Env, ctx: { waitUntil(work: Promise<unknown>): void }) {
+    if (!missingSettings(env).length) ctx.waitUntil(tick(env).catch((error) => console.error("tick", error)));
+  },
+};

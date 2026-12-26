@@ -16,6 +16,8 @@ export function ListPage() {
       <nav class="rows">
         <a href="#/notes">메모</a>
         <a href="#/memories">기억</a>
+        <a href="#/jobs">자동 작업</a>
+        <a href="#/runs">실행 기록</a>
         <a href="#/settings">설정</a>
       </nav>
       <h2>지난 대화</h2>

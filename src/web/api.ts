@@ -1,5 +1,5 @@
 import type {
-  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, Memory, Message, Note, ProviderId, ProviderState, Settings,
+  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, ProviderId, ProviderState, Run, Settings,
 } from "../shared/types";
 
 export class ApiError extends Error {
@@ -42,6 +42,13 @@ export const api = {
   forget: (id: string) => json("DELETE", `/memories/${id}`),
   decide: (id: string, action: "approve" | "cancel") =>
     json<{ approval: Approval; message: Message }>("POST", `/approvals/${id}/${action}`),
+  jobs: () => json<JobView[]>("GET", "/jobs"),
+  setJob: (id: string, action: "on" | "off" | "now") => json<JobView[]>("PUT", `/jobs/${id}`, { action }),
+  removeJob: (id: string) => json<JobView[]>("DELETE", `/jobs/${id}`),
+  runs: () => json<Run[]>("GET", "/runs"),
+  pushKey: () => json<{ key: string }>("GET", "/push"),
+  pushOn: (endpoint: string) => json("POST", "/push", { endpoint }),
+  pushOff: (endpoint: string) => json("DELETE", "/push", { endpoint }),
   providers: () => json<ProviderState[]>("GET", "/providers"),
   saveKey: (id: ProviderId, key: string) => json<ProviderState[]>("PUT", `/providers/${id}/key`, { key }),
   removeKey: (id: ProviderId) => json<ProviderState[]>("DELETE", `/providers/${id}/key`),

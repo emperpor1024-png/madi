@@ -1,4 +1,4 @@
-import app from "../../src/server/index";
+import worker from "../../src/server/index";
 import type { Env } from "../../src/server/lib/env";
 import { fakeServices } from "./services";
 import { startPostgres } from "./postgres";
@@ -72,7 +72,7 @@ export async function startHarness() {
   const cookies = new Map<string, string>();
   async function call(method: string, path: string, body?: object, headers: Record<string, string> = {}) {
     const pending: Promise<unknown>[] = [];
-    const response = await app.fetch(
+    const response = await worker.fetch(
       new Request(`${ORIGIN}/api${path}`, {
         method,
         headers: {
@@ -95,6 +95,12 @@ export async function startHarness() {
   }
 
   return {
+    /** 1분마다 불리는 자리를 한 번 부른다. */
+    async tick() {
+      const pending: Promise<unknown>[] = [];
+      worker.scheduled({}, env, { waitUntil: (p) => void pending.push(p) });
+      await Promise.all(pending);
+    },
     env, state, services: services.state, cookies, supabase, pool: postgres.pool, call,
     json: async (method: string, path: string, body?: object) => JSON.parse((await call(method, path, body)).text),
     async say(text: string, chatId?: string, requestId?: string) {

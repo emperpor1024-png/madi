@@ -5,7 +5,7 @@ import { defineTool, type ToolContext, type ToolResult } from "../engine/tool";
 const repo = z.string().regex(/^([\w.-]{1,100}\/)?[\w.-]{1,100}$/).refine((r) => !r.split("/").some((s) => /^\.+$/.test(s)))
   .describe("주인/이름. 사용자 자신의 저장소면 이름만 써도 된다. 예: octocat/hello, hello");
 
-const fullName = (name: string, account: string) => (name.includes("/") ? name : `${account}/${name}`);
+export const fullName = (name: string, account: string) => (name.includes("/") ? name : `${account}/${name}`);
 
 interface Repo { full_name: string; description: string | null; private: boolean; pushed_at: string; open_issues_count: number; html_url: string }
 interface Issue {

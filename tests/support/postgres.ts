@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 
+// PostgREST처럼 날짜를 글자 그대로 돌려준다.
+pg.types.setTypeParser(1082, (value) => value);
+
 const BIN = process.env.PG_BIN ?? "/usr/lib/postgresql/16/bin";
 
 /** Supabase가 미리 만들어 두는 역할과 auth 스키마 중 마이그레이션이 쓰는 부분 */

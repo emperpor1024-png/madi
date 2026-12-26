@@ -26,7 +26,7 @@ export class Gate {
     private readonly base: Omit<ToolContext, "sawOutsideText" | "sawPersonal">,
   ) {}
 
-  async request(name: string, rawArgs: string, turn: { chatId: string; sawOutsideText: boolean; sawPersonal: boolean }): Promise<Outcome> {
+  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean }): Promise<Outcome> {
     const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal };
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { kind: "error", message: `없는 도구입니다: ${name}` };
@@ -47,6 +47,7 @@ export class Gate {
       if (!askFirst) {
         return { kind: "result", result: await this.execute(tool, args.data, ctx, { chat_id: turn.chatId }) };
       }
+      if (turn.unattended) return { kind: "error", message: "혼자 도는 중이라 승인을 받을 수 없어 실행하지 않았습니다. 이미 읽은 것으로 답한다." };
       const { pinned = null, ...preview } = await tool.preview(args.data, ctx);
       const row = await this.server.insert<ApprovalRow>("approvals", {
         user_id: ctx.userId, chat_id: turn.chatId, tool: tool.name, args: args.data, preview, pinned,
@@ -144,7 +145,8 @@ export class Gate {
   }
 
   private async read(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
-    const quiet = isPrivate(tool, ctx);
+    // 예약된 일은 이어서 볼 대화가 없으니 내용을 남길 까닭도 없다.
+    const quiet = isPrivate(tool, ctx) || ("chat_id" in link && link.chat_id === null);
     const started_at = new Date().toISOString();
     const log = (outcome: object) => this.server.insert("runs", {
       user_id: this.base.userId, tool: tool.name, input: quiet ? {} : args, ...link, started_at, finished_at: new Date().toISOString(), ...outcome,

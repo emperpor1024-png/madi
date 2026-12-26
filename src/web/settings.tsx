@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 import type { ConnectionState, ProviderState, Settings } from "../shared/types";
 import { api } from "./api";
-import { messageOf, Page, useLoad } from "./ui";
+import { Notifications } from "./push";
+import { messageOf, Page, useAction, useLoad } from "./ui";
 
 /** 필요한 권한이 골라진 채 열린다. 쓰기는 이슈와 댓글뿐이다. */
 const GITHUB_TOKEN_URL = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
@@ -25,6 +26,8 @@ export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
       {google && <Google state={google} onChange={setConnections} />}
       {github && <Github state={github} onChange={setConnections} />}
       <p class="hint">메일을 보내거나 일정과 GitHub에 쓰는 일은 카드에서 승인한 것만 합니다. 읽은 내용은 답을 만들 때 고른 AI로 보냅니다. Gemini 무료 키로 보낸 내용은 구글이 제품 개선에 쓰고 사람이 볼 수도 있습니다.</p>
+      <h2>알림</h2>
+      <Notifications />
       <h2>AI 키</h2>
       {section("llm")}
       {(data?.filter((p) => p.kind === "llm" && p.saved).length ?? 0) > 1 && <SwitchAi />}
@@ -80,23 +83,6 @@ function SwitchAi() {
       {failed && <p class="error" role="alert">{failed}</p>}
     </label>
   );
-}
-
-/** 누르는 동안의 상태와 오류를 함께 다룬다. */
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function run(work: () => Promise<void>) {
-    setBusy(true);
-    setError("");
-    try {
-      await work();
-    } catch (e) {
-      setError(messageOf(e));
-    }
-    setBusy(false);
-  }
-  return { busy, error, setError, run };
 }
 
 interface ConnectionProps {

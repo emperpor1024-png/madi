@@ -13,6 +13,7 @@
 - `src/server/llm`: 제공자 목록과 키 보관. 세 제공자 모두 OpenAI 호환 주소를 쓴다.
 - `src/server/connections`: 구글과 GitHub 연결. 토큰을 암호화해 보관하고 도구에만 건넨다.
 - `src/server/memory`: 이번 말과 관련 있는 기억만 꺼내 프롬프트에 넣는다.
+- `src/server/jobs`: 자동 작업(`run.ts`), 시각 계산(`schedule.ts`), 푸시(`push.ts`)
 - `src/web`: 화면
 - `supabase/migrations`: DB 스키마와 RLS
 
@@ -33,6 +34,23 @@
 | 일정 수정 | 일정의 비공개 속성 `madi`. 카드를 만든 뒤 일정이 바뀌었으면(etag) 고치지 않는다 |
 | GitHub | 글 끝의 보이지 않는 주석 `<!-- madi:번호 -->` |
 
+## 자동 작업
+
+크론이 1분마다 `tick()`을 부르고, 때가 된 일을 한 번에 하나씩 한다.
+
+| 종류 | 하는 일 | AI |
+|---|---|---|
+| `remind` | 정한 말을 알린다 | 쓰지 않음 |
+| `mail`, `github` | 새 메일, 이슈와 PR 변동을 알린다 | 쓰지 않음 |
+| `brief` | 때마다 조사하고 정리한다 | 씀 |
+| `watch` | 지난번 결과와 달라졌을 때만 알린다 | 씀 |
+
+- 혼자 돌 때 AI에게는 읽기 도구(`UNATTENDED`)만 준다. 승인 카드도 만들지 않는다.
+- AI를 쓰는 일은 모두 합쳐 하루 16번까지다. Groq 무료의 하루 요청 수를 대화와 나눠 쓴다.
+- 푸시에는 내용을 싣지 않는다. 신호를 받은 기기가 로그인된 채로 `/api/alerts/take`에서 가져간다.
+- 푸시 서명 키는 처음 켤 때 서버가 만들어 `MASTER_KEY`로 잠가 둔다.
+- 매일 새벽 3시(서울)에 90일 지난 실행 기록과 승인 내용, 30일 지난 알림을 지운다.
+
 ## 비밀 값
 
 Cloudflare의 Workers & Pages > madi > Settings > Variables and Secrets에만 둔다.
@@ -49,8 +67,8 @@ AI와 검색 키, GitHub 토큰은 앱의 설정 화면에서 넣는다.
 암호문마다 몇 번째 키로 잠갔는지(`key_version`) 적혀 있다.
 
 1. `openssl rand -base64 32`로 만든 값을 `MASTER_KEY_2`로 넣는다. 이때부터 새로 저장하는 것은 2번 키로 잠기고, 예전 것은 1번 키로 읽는다.
-2. 앱의 설정에서 AI 키와 검색 키를 다시 넣고 구글과 GitHub을 다시 연결한다.
-3. `secrets`와 `connections`에 `key_version = 1`인 줄이 없는지 확인하고, 없으면 `MASTER_KEY`의 값도 새 난수로 바꾼다.
+2. 앱의 설정에서 AI 키와 검색 키를 다시 넣고 구글과 GitHub을 다시 연결한다. `push_keys`를 비우고 기기마다 알림을 다시 켠다.
+3. `secrets`, `connections`, `push_keys`에 `key_version = 1`인 줄이 없는지 확인하고, 없으면 `MASTER_KEY`의 값도 새 난수로 바꾼다.
 
 2번을 마치기 전이라도 `MASTER_KEY_2`를 지우지 않는다. 지우면 그사이 새로 저장한 것을 열 수 없다.
 

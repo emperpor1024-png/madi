@@ -71,6 +71,36 @@ export interface Memory {
   value: string;
 }
 
+export interface Job {
+  id: string;
+  kind: "remind" | "brief" | "watch" | "mail" | "github";
+  title: string;
+  detail: string;
+  every_minutes: number | null;
+  at_time: string | null;
+  /** 0 일요일 ~ 6 토요일. 비어 있으면 매일 */
+  weekdays: number[];
+  run_date: string | null;
+  enabled: boolean;
+  next_run_at: string;
+  last_run_at: string | null;
+  last_status: "changed" | "same" | "failed" | null;
+  last_error: string | null;
+  chat_id: string | null;
+}
+
+/** 화면에 보일 말까지 붙인 자동 작업 */
+export type JobView = Job & { when: string };
+
+export interface Run {
+  id: string;
+  label: string;
+  status: "running" | "succeeded" | "failed" | "unknown";
+  summary: string;
+  approved: boolean;
+  started_at: string;
+}
+
 export type ProviderId = "gemini" | "groq" | "openai" | "tavily";
 
 export interface ProviderState {

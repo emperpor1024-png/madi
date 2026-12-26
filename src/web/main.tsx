@@ -2,6 +2,7 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { whenSignedOut } from "./api";
 import { ChatView } from "./chat";
+import { JobsPage, RunsPage } from "./jobs";
 import { Login } from "./login";
 import { ListPage, MemoriesPage, NotesPage } from "./pages";
 import { SettingsPage } from "./settings";
@@ -30,10 +31,20 @@ function App() {
   if (!signedIn) return <Login onDone={() => change(true)} />;
   if (route === "/list") return <ListPage />;
   if (route === "/notes") return <NotesPage />;
+  if (route === "/jobs") return <JobsPage />;
+  if (route === "/runs") return <RunsPage />;
   if (route === "/memories") return <MemoriesPage />;
   if (route.split("?")[0] === "/settings") return <SettingsPage onSignedOut={() => change(false)} />;
   return <ChatView chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
 }
 
 render(<App />, document.getElementById("app")!);
-if ("serviceWorker" in navigator && import.meta.env.PROD) void navigator.serviceWorker.register("/sw.js");
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  void navigator.serviceWorker.register("/sw.js");
+  // 알림을 눌렀다. 이미 그 대화를 보고 있으면 새 글이 보이도록 다시 읽는다.
+  navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    const hash = String(data.open).split("#")[1] ?? "/";
+    if (location.hash.slice(1) === hash) location.reload();
+    else location.hash = hash;
+  });
+}

@@ -3,9 +3,9 @@ import { startPostgres } from "./support/postgres";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
-const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings"];
+const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings", "jobs", "alerts", "push_subscriptions", "push_keys"];
 /** 서버 키만 접근하는 표 */
-const SERVER_ONLY = ["secrets", "connections", "oauth_transactions"];
+const SERVER_ONLY = ["secrets", "connections", "oauth_transactions", "alerts", "push_subscriptions", "push_keys"];
 let db: Awaited<ReturnType<typeof startPostgres>>;
 
 async function as(role: string, sub: string | null, sql: string, values: unknown[] = []) {
@@ -38,6 +38,7 @@ beforeAll(async () => {
   await db.pool.query("insert into approvals (user_id, chat_id, tool, args, preview) values ($1, $2, 't', '{}', '{}')", [A, chat.id]);
   await db.pool.query("insert into runs (user_id, tool) values ($1, 't')", [A]);
   await db.pool.query("insert into secrets (user_id, provider, ciphertext, iv) values ($1, 'groq', 'x', 'y')", [A]);
+  await db.pool.query("insert into jobs (user_id, kind, title, detail, every_minutes, next_run_at) values ($1, 'mail', 'a', 'a', 15, now())", [A]);
   await db.pool.query("insert into settings (user_id) values ($1)", [A]);
 }, 60_000);
 afterAll(() => db.stop());

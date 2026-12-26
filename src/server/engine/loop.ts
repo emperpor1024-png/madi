@@ -21,7 +21,10 @@ interface Turn {
   personalAllowed(): boolean;
   /** 이 대화에 승인 카드가 나온 적이 있는지 */
   hasCards: boolean;
-  chatId: string;
+  /** 예약된 일이 혼자 돌 때는 아직 대화가 없을 수 있다. */
+  chatId: string | null;
+  /** 볼 사람이 없어 승인을 받을 수 없다. */
+  unattended?: boolean;
   messages: LlmMessage[];
   onTool(label: string): void;
   onApproval(approval: Approval): void;
@@ -80,7 +83,7 @@ export async function runTurn(turn: Turn): Promise<string> {
       if (tool) turn.onTool(tool.label);
 
       const outcome = await turn.gate.request(call.function.name, call.function.arguments, {
-        chatId: turn.chatId, sawOutsideText: taint.outside, sawPersonal: taint.personal,
+        chatId: turn.chatId, sawOutsideText: taint.outside, sawPersonal: taint.personal, unattended: turn.unattended,
       });
       const label = tool?.label ?? call.function.name;
       if (outcome.kind === "result") {

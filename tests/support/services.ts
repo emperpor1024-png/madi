@@ -37,6 +37,7 @@ export function fakeServices() {
     drafts: [] as { raw: string; threadId?: string }[],
     sent: [] as { raw: string; threadId?: string }[],
     events: {} as Record<string, Record<string, unknown>>,
+    pushes: [] as { host: string; auth: string; body: string }[], pushStatus: 201,
     posts: [] as { path: string; body: string; title?: string }[],
   };
   const reply = (value: object) => (state.write === "ok" ? Response.json(value) : new Response("down", { status: 503 }));
@@ -145,6 +146,12 @@ export function fakeServices() {
     state,
     handle(request: Request): Promise<Response> | Response | null {
       const url = new URL(request.url);
+      if (url.hostname.endsWith("push.apple.com")) {
+        return request.text().then((body) => {
+          state.pushes.push({ host: url.hostname, auth: request.headers.get("authorization")!, body });
+          return new Response(null, { status: state.pushStatus });
+        });
+      }
       if (url.hostname === "api.github.com") return github(request, url);
       if (["oauth2.googleapis.com", "www.googleapis.com"].includes(url.hostname)) return google(request, url);
       return null;

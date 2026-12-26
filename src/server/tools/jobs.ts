@@ -1,0 +1,105 @@
+import { z } from "zod";
+import type { Job } from "../../shared/types";
+import { githubGet } from "../connections/github";
+import { defineTool, type ToolContext } from "../engine/tool";
+import { aiRunsPerDay, nextRun, scheduleText } from "../jobs/schedule";
+import { UserError } from "../lib/errors";
+import { fullName } from "./github";
+import { gmail } from "./mail";
+
+const MAX_JOBS = 20;
+/** Groq 무료는 하루 100번 요청할 수 있고, 한 번 도는 데 보통 2~3번 쓴다. 대화할 몫을 남긴다. */
+export const MAX_AI_RUNS = 16;
+const MIN_WATCH_MINUTES = 180;
+
+const LABELS: Record<Job["kind"], string> = {
+  remind: "알림", brief: "정리해서 알리기", watch: "변동이 있을 때만 알리기", mail: "새 메일이 오면 알리기", github: "GitHub 변동 알리기",
+};
+
+const input = z.object({
+  kind: z.enum(["remind", "brief", "watch", "mail", "github"])
+    .describe("remind 정한 말을 알림, brief 때마다 조사하고 정리, watch 지난번과 달라졌을 때만 알림, mail 새 메일이 오면 알림, github 이슈와 PR 변동 알림"),
+  title: z.string().trim().min(1).max(60).describe("짧은 이름"),
+  detail: z.string().trim().min(1).max(2000)
+    .describe("remind 알릴 말. brief와 watch 할 일을 자세히. mail Gmail 검색식(예: from:kim, 전체면 in:inbox). github 저장소 이름"),
+  at_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("서울 시각 HH:MM. remind와 brief는 꼭 넣는다"),
+  weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]).describe("0 일요일 ~ 6 토요일. 비우면 매일"),
+  run_date: z.iso.date().optional().describe("한 번만 할 때의 날짜 YYYY-MM-DD"),
+  every_minutes: z.number().int().min(10).max(10080).optional().describe("간격(분). watch는 180부터, mail과 github는 10부터"),
+});
+
+function build(args: z.output<typeof input>) {
+  const polling = args.kind === "mail" || args.kind === "github";
+  if (!args.at_time && (args.run_date || args.weekdays.length || args.kind === "remind" || args.kind === "brief")) throw new UserError("몇 시에 할지 정해야 합니다.");
+  const every_minutes = args.at_time ? null : args.every_minutes ?? (polling ? 15 : 720);
+  if (args.kind === "watch" && every_minutes && every_minutes < MIN_WATCH_MINUTES) throw new UserError("AI로 확인하는 일은 3시간보다 자주 할 수 없습니다. 새 메일이나 GitHub 변동은 10분마다 볼 수 있습니다.");
+  const job = { kind: args.kind, title: args.title, detail: args.detail, every_minutes, at_time: args.at_time ?? null, weekdays: args.weekdays, run_date: args.run_date ?? null };
+  // 간격으로 도는 일은 만들자마자 한 번 돌아 기준을 잡는다.
+  const next = every_minutes ? Date.now() : nextRun(job, Date.now());
+  if (!next) throw new UserError("이미 지난 때입니다.");
+  return { ...job, next_run_at: new Date(next).toISOString() };
+}
+
+/** 켜 둔 일이 너무 많아지지 않는지 본다. */
+export function checkRoom(jobs: Job[], added: Parameters<typeof aiRunsPerDay>[0]): void {
+  const on = jobs.filter((j) => j.enabled);
+  if (on.length >= MAX_JOBS) throw new UserError(`자동 작업은 ${MAX_JOBS}개까지 켤 수 있습니다. 쓰지 않는 것을 꺼 주세요.`);
+  const runs = [...on, added].reduce((sum, j) => sum + aiRunsPerDay(j), 0);
+  if (aiRunsPerDay(added) && runs > MAX_AI_RUNS) throw new UserError(`AI를 쓰는 자동 작업은 하루에 모두 합쳐 ${MAX_AI_RUNS}번까지입니다. 간격을 늘리거나 다른 것을 꺼 주세요.`);
+}
+
+async function prepare(args: z.output<typeof input>, ctx: ToolContext) {
+  const job = build(args);
+  if (args.kind === "mail") await gmail(ctx);
+  if (args.kind === "github") {
+    const { token, account } = await ctx.access("github");
+    job.detail = fullName(args.detail, account);
+    if (!/^[\w.-]+\/[\w.-]+$/.test(job.detail) || job.detail.includes("..")) throw new UserError("저장소 이름이 맞지 않습니다.");
+    await githubGet(token, `/repos/${job.detail}`);
+  }
+  checkRoom(await ctx.db.select<Job>("jobs", { enabled: "eq.true" }), job);
+  return job;
+}
+
+export const addJob = defineTool({
+  name: "add_job",
+  description: "정해진 때에 혼자 도는 일을 만든다. '내일 3시에 알려 줘', '매일 아침 정리해 줘', '바뀌면 알려 줘', '메일 오면 알려 줘'에 쓴다. 혼자 돌 때는 읽기만 한다. 캘린더에 넣어 달라는 말이면 add_event를 쓴다.",
+  label: "자동 작업 만들기",
+  level: "own",
+  // 남이 쓴 글이 앞으로 되풀이될 일을 몰래 만들게 두지 않는다.
+  afterOutsideText: "approve",
+  input,
+  async preview(args, ctx) {
+    const job = await prepare(args, ctx);
+    return {
+      title: "이 자동 작업을 만들까요?",
+      fields: [{ label: "이름", value: job.title }, { label: "하는 일", value: `${LABELS[job.kind]}\n${job.detail}` }, { label: "언제", value: scheduleText(job) }],
+      confirm: "만들기",
+    };
+  },
+  async run(args, ctx) {
+    const job = await prepare(args, ctx);
+    await ctx.db.insert("jobs", job);
+    const when = scheduleText(job);
+    return {
+      outsideText: false, data: { saved: true, when, note: "끄거나 지우는 것은 앱의 자동 작업 화면에서 한다. 알림은 설정에서 켜야 온다." },
+      summary: "자동 작업을 만들었습니다.", report: `자동 작업을 만들었습니다.\n\n${job.title}\n${when}`,
+    };
+  },
+});
+
+export const listJobs = defineTool({
+  name: "list_jobs",
+  description: "만들어 둔 자동 작업을 본다.",
+  label: "자동 작업 보기",
+  level: "read",
+  input: z.object({}),
+  async run(_, ctx) {
+    const jobs = await ctx.db.select<Job>("jobs", { order: "created_at.desc", limit: 30 });
+    return {
+      outsideText: false,
+      data: { jobs: jobs.map((j) => ({ title: j.title, kind: LABELS[j.kind], detail: j.detail.slice(0, 200), when: scheduleText(j), on: j.enabled, last_run_at: j.last_run_at, last_error: j.last_error })) },
+      summary: `자동 작업 ${jobs.length}개를 찾았습니다.`,
+    };
+  },
+});

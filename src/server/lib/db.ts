@@ -7,6 +7,7 @@ export class Db {
   private constructor(
     private readonly base: string,
     private readonly headers: Record<string, string>,
+    private readonly owner?: string,
   ) {}
 
   /** 사용자 권한. RLS가 적용된다. */
@@ -20,6 +21,11 @@ export class Db {
   /** 서버 권한. RLS를 건너뛰므로 모든 호출에 user_id 조건을 직접 넣어야 한다. */
   static asServer(env: Env): Db {
     return new Db(`${env.SUPABASE_URL}/rest/v1`, { apikey: env.SUPABASE_SECRET_KEY });
+  }
+
+  /** 로그인 없이 예약된 일을 할 때. 서버 키를 쓰지만 모든 호출이 한 사람의 행으로 묶인다. */
+  static asOwner(env: Env, userId: string): Db {
+    return new Db(`${env.SUPABASE_URL}/rest/v1`, { apikey: env.SUPABASE_SECRET_KEY }, userId);
   }
 
   select<T>(table: string, query: Query = {}): Promise<T[]> {
@@ -46,6 +52,11 @@ export class Db {
 
   private async send<T>(method: string, path: string, query: Query, body?: object, prefer?: string): Promise<T> {
     const url = new URL(`${this.base}/${path}`);
+    if (this.owner) {
+      if (path.startsWith("rpc/")) throw new Error("rpc is not scoped to an owner");
+      if (method === "POST") body = { ...body, user_id: this.owner };
+      else query = { ...query, user_id: `eq.${this.owner}` };
+    }
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
     const response = await fetch(url, {
       method,

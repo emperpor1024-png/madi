@@ -36,3 +36,25 @@ async function shell(event) {
 async function asset(request) {
   return (await caches.match(request)) ?? fetch(request);
 }
+
+// 푸시에는 내용이 없다. 신호를 받으면 로그인된 채로 내용을 가져와 보여 준다.
+self.addEventListener("push", (event) => event.waitUntil(showAlerts()));
+
+async function showAlerts() {
+  const alerts = await fetch("/api/alerts/take", { method: "POST" })
+    .then((response) => (response.ok ? response.json() : []), () => []);
+  // 신호를 받고 아무것도 보여 주지 않으면 iPhone이 알림을 끊는다.
+  if (!alerts.length) return self.registration.showNotification("마디", { body: "새 소식이 있습니다.", tag: "madi", data: "/" });
+  await Promise.all(alerts.map(({ id, title, body, chat_id }) =>
+    self.registration.showNotification(title, { body, tag: id, icon: "/icon-192.png", data: chat_id ? `/#/c/${chat_id}` : "/" })));
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (!open) return self.clients.openWindow(event.notification.data);
+    open.postMessage({ open: event.notification.data });
+    return open.focus();
+  })());
+});
