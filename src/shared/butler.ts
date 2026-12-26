@@ -12,11 +12,16 @@ const SWAPS: [RegExp, string][] = [
   [/ ([,.!?;:'])/g, "$1"], [/(["'])\1+/g, "$1"], [/\s+/g, " "],
 ];
 
-/** 글을 모델이 아는 번호로 바꾼다. supertonic 1.3.1의 순서를 따른다. 모르는 글자는 뺀다. */
-export function idsOf(text: string, tongue: Tongue, letters: number[]): number[] {
+/** 글을 모델이 아는 번호로 바꾼다. supertonic 1.3.1의 순서를 따른다. 모르는 글자가 있으면 뜻이 바뀌므로 null이다. 기호는 뺀다. */
+export function idsOf(text: string, tongue: Tongue, letters: number[]): number[] | null {
   let plain = text.normalize("NFKD");
   for (const [from, to] of SWAPS) plain = plain.replace(from, to);
   plain = plain.trim();
   if (!/[.!?;:,'")\]}…。」』】〉》›»]$/.test(plain)) plain += ".";
+  if ([...plain].some((c) => /[\p{L}\p{N}]/u.test(c) && (letters[c.codePointAt(0)!] ?? -1) < 0)) return null;
   return [...`<${tongue}>${plain}</${tongue}>`].map((c) => letters[c.codePointAt(0)!] ?? -1).filter((id) => id >= 0);
 }
+
+/** 너무 긴 문장은 늦게 나오므로 쉼표나 띄어쓰기에서 나눈다. */
+export const piecesOf = (sentence: string): string[] =>
+  sentence.length <= 120 ? [sentence] : sentence.match(/.{40,119}[,、;:](?=\s|$)|.{1,120}(?=\s|$)|.{1,120}/gs)!.map((s) => s.trim()).filter(Boolean);

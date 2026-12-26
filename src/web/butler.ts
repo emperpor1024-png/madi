@@ -14,6 +14,8 @@ const CACHE = "madi-butler-v1";
 const KEY = "madi-butler";
 /** 켜는 동안에만 남긴다. 다음에 열었을 때 남아 있으면 켜다가 앱이 꺼진 것이다. */
 const STARTING = "madi-butler-starting";
+/** 한 번이라도 켜졌으면 남긴다. 받은 것이 사라졌을 때 말없이 다시 받지 않으려고 본다. */
+const HAD = "madi-butler-had";
 /** 짧은 한마디에 이보다 오래 걸리면 기기 목소리가 낫다. */
 const TOO_SLOW_MS = 2_500;
 /** 한 문장을 이만큼 기다려도 안 나오면 기기 목소리로 읽는다. */
@@ -48,6 +50,7 @@ function hear(message: FromWorker) {
   else if (message.t === "starting") { localStorage.setItem(STARTING, "1"); become({ t: "starting" }); }
   else if (message.t === "ready") {
     localStorage.removeItem(STARTING);
+    localStorage.setItem(HAD, "1");
     if (message.ms <= TOO_SLOW_MS) return become({ t: "on", ms: message.ms, gpu: message.gpu });
     localStorage.removeItem(KEY);
     shut(`이 기기에서는 한마디에 ${(message.ms / 1000).toFixed(1)}초가 걸려 켜지 않았습니다.`);
@@ -89,7 +92,14 @@ export const butler = {
       localStorage.removeItem(KEY);
       return shut("지난번에 켜다가 앱이 꺼졌습니다. 이 기기에는 버거울 수 있어 꺼 두었습니다.");
     }
-    open();
+    if (!localStorage.getItem(HAD)) return open();
+    // 저장 공간이 모자라면 브라우저가 지우기도 한다. 이동통신으로 400MB를 말없이 다시 받지 않는다.
+    void caches.open(CACHE).then((cache) => cache.match(URLS.vector)).then((kept) => {
+      if (worker || localStorage.getItem(KEY) !== "on") return;
+      if (kept) return open();
+      localStorage.removeItem(KEY);
+      shut("받아 둔 목소리를 브라우저가 지웠습니다. 와이파이에서 다시 받아 주세요.");
+    });
   },
   turnOn() {
     localStorage.setItem(KEY, "on");
@@ -100,6 +110,8 @@ export const butler = {
   },
   async turnOff() {
     localStorage.removeItem(KEY);
+    localStorage.removeItem(HAD);
+    butler.stop();
     shut();
     await caches.delete(CACHE);
   },
@@ -127,7 +139,8 @@ export const butler = {
       source.buffer = sound;
       source.connect(speaker!.destination);
       // 전화가 와서 소리가 멈추면 끝났다는 신호가 오지 않는다.
-      const limit = setTimeout(done, sound.duration * 1000 + 2_000);
+      // 그대로 두면 통화가 끝난 뒤 옛 말이 이어서 나오므로 소리도 끊는다.
+      const limit = setTimeout(() => { source.stop(); done(); }, sound.duration * 1000 + 2_000);
       source.onended = () => { clearTimeout(limit); done(); };
       source.start();
     });

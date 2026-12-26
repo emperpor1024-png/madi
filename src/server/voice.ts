@@ -11,6 +11,9 @@ const TYPES: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm"
 /** 받아쓰기가 "자비스"를 적는 여러 모습 */
 const CALL = /(?:(?:헤이|하이|저기|야)[\s,]*)?(?:[자쟈차저짜][비피][스쓰수즈시]|제이비스|jarvis|javis)(?:야|아|님|씨)?(?![가-힣a-z])[\s"'.,!?~]*/gi;
 
+/** 이미 부른 뒤에 앞뒤에서 또 부른 이름 */
+const AGAIN = new RegExp(`^(?:${CALL.source})+|(?<=[\\s.,!?])${CALL.source}$`, "gi");
+
 /** 받아쓰기가 잡음을 듣고 지어내는 말. 시킨 것으로 보지 않는다. */
 const NOISE = /^(시청해 ?주셔서 감사합니다|구독과 좋아요.*|.*뉴스 .{2,4}입니다|감사합니다)[.!\s]*$/;
 
@@ -20,14 +23,15 @@ const ASKS = /(?:줘|줘요|주세요|줄래|줄래요|봐|봐요|해|하자|까
 /** 부른 말을 떼어 낸다. 부르지 않았으면 들은 말을 돌려주지 않는다. */
 export function answerCall(heard: string, awake: boolean): { text: string; called: boolean } {
   // 다른 말에 이어 불러도 알아듣는다. 문장 가운데 나온 것은 부른 것이 아니라 그 이야기를 하는 것이다.
-  const call = [...heard.matchAll(CALL)].findLast(({ 0: name, index }) =>
+  // 여러 번 부르면 처음 부른 뒤를 모두 시킨 것으로 본다. 마지막만 보면 앞서 시킨 말이 사라진다.
+  const call = [...heard.matchAll(CALL)].find(({ 0: name, index }) =>
     !/[^\s"']/.test(heard.slice(0, index)) || /[.,!?~…]\s*$/.test(heard.slice(0, index)) || (/\s$/.test(heard.slice(0, index)) && index + name.length === heard.length));
   if (call && call.index + call[0].length === heard.length) {
     // "내일 일정 알려 줘, 자비스"처럼 말끝에 부르면 바로 앞 문장을 시킨 것이다. 혼잣말 뒤에 부른 것이면 부르기만 한 것이다.
     const before = heard.slice(0, call.index).trim().split(/(?<=[.!?…])\s+/).at(-1)!;
     return { text: ASKS.test(before) ? before.replace(/[\s,]+$/, "") : "", called: true };
   }
-  return { text: call ? heard.slice(call.index + call[0].length).trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
+  return { text: call ? heard.slice(call.index + call[0].length).replace(AGAIN, "").trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
 }
 
 interface Heard {

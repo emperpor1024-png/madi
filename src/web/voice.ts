@@ -1,4 +1,4 @@
-import { tongueOf } from "../shared/butler";
+import { piecesOf, tongueOf } from "../shared/butler";
 import { butler } from "./butler";
 
 export const canRecord = !!navigator.mediaDevices?.getUserMedia && "MediaRecorder" in window;
@@ -193,7 +193,7 @@ export async function speak(text: string): Promise<void> {
   if (!text) return;
   hush();
   const mine = speaking;
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
   const made = butler.make(sentences);
   for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));

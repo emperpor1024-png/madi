@@ -264,7 +264,7 @@ function ButlerSetting() {
       <p class="hint">
         {state.t === "off" && state.why ? state.why : state.t === "on" ? `한마디를 만드는 데 ${(state.ms / 1000).toFixed(1)}초 걸립니다(${state.gpu ? "그래픽 칩" : "CPU"} 사용). 늦어지면 위에서 고른 목소리로 대답합니다.`
           : "약 400MB를 이 기기에 한 번 받습니다. 와이파이에서 켜 주세요. 대답은 밖으로 보내지 않고 이 기기에서 소리로 만듭니다."}
-        {" "}<a href="https://huggingface.co/Supertone/supertonic-3" target="_blank" rel="noreferrer">Supertonic 3</a>
+        {" "}<a href="https://huggingface.co/Supertone/supertonic-3" target="_blank" rel="noreferrer">Supertonic 3</a> (Supertone, <a href="https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE" target="_blank" rel="noreferrer">OpenRAIL-M</a>)
       </p>
     </>
   );

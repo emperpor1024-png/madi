@@ -105,7 +105,7 @@ npm run build
 
 ## 집사 목소리
 
-설정 > 음성에서 켜면 [Supertonic 3](https://huggingface.co/Supertone/supertonic-3)의 기본 목소리 M1을 이 기기에 받아(약 400MB) 답을 기기 안에서 소리로 만든다. 대답은 밖으로 나가지 않는다. 늦거나 실패하면 기기 목소리로 읽는다.
+설정 > 음성에서 켜면 [Supertonic 3](https://huggingface.co/Supertone/supertonic-3)의 기본 목소리 M1을 이 기기에 받아(약 400MB) 답을 기기 안에서 소리로 만든다. 대답의 글과 소리는 이 과정에서 밖으로 나가지 않는다. 모델 파일을 받을 때만 Hugging Face에 접속한다. 늦거나 실패하면 기기 목소리로 읽는다.
 
 - 모델은 저장소에 넣지 않고 Hugging Face의 정해 둔 판에서 바로 받는다. 모델은 OpenRAIL-M, 돌리는 도구(onnxruntime-web)는 MIT 라이선스다.
 - 켜다가 앱이 꺼졌거나 한마디에 2.5초가 넘게 걸리면 스스로 꺼 둔다.
