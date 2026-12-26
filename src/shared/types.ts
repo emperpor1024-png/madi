@@ -84,7 +84,7 @@ export interface Job {
   enabled: boolean;
   next_run_at: string;
   last_run_at: string | null;
-  last_status: "changed" | "same" | "failed" | null;
+  last_status: "running" | "changed" | "same" | "failed" | null;
   last_error: string | null;
   chat_id: string | null;
 }

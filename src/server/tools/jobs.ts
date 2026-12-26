@@ -2,14 +2,12 @@ import { z } from "zod";
 import type { Job } from "../../shared/types";
 import { githubGet } from "../connections/github";
 import { defineTool, type ToolContext } from "../engine/tool";
-import { aiRunsPerDay, nextRun, scheduleText } from "../jobs/schedule";
+import { aiRunsPerDay, MAX_AI_RUNS, nextRun, scheduleText } from "../jobs/schedule";
 import { UserError } from "../lib/errors";
 import { fullName } from "./github";
 import { gmail } from "./mail";
 
 const MAX_JOBS = 20;
-/** Groq 무료는 하루 100번 요청할 수 있고, 한 번 도는 데 보통 2~3번 쓴다. 대화할 몫을 남긴다. */
-export const MAX_AI_RUNS = 16;
 const MIN_WATCH_MINUTES = 180;
 
 const LABELS: Record<Job["kind"], string> = {
@@ -40,7 +38,7 @@ function build(args: z.output<typeof input>) {
   return { ...job, next_run_at: new Date(next).toISOString() };
 }
 
-/** 켜 둔 일이 너무 많아지지 않는지 본다. */
+/** 켜 둔 일이 너무 많아지지 않는지 미리 알려 준다. AI를 쓴 횟수의 실제 상한은 돌 때 DB가 지킨다(use_ai_run). */
 export function checkRoom(jobs: Job[], added: Parameters<typeof aiRunsPerDay>[0]): void {
   const on = jobs.filter((j) => j.enabled);
   if (on.length >= MAX_JOBS) throw new UserError(`자동 작업은 ${MAX_JOBS}개까지 켤 수 있습니다. 쓰지 않는 것을 꺼 주세요.`);

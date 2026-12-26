@@ -9,25 +9,30 @@ import { systemPrompt, withClock } from "../engine/prompt";
 import type { ToolContext } from "../engine/tool";
 import { Db } from "../lib/db";
 import type { Env } from "../lib/env";
-import { publicMessage } from "../lib/errors";
+import { publicMessage, UserError } from "../lib/errors";
 import { createLlm } from "../llm/client";
 import { KeyStore } from "../llm/keys";
 import { specsFor, UNATTENDED } from "../tools";
 import { gmail, header, link, type Mail } from "../tools/mail";
 import { Push } from "./push";
-import { nextRun } from "./schedule";
+import { MAX_AI_RUNS, nextRun } from "./schedule";
 
 const RETRY_MS = 10 * 60_000;
 const MAX_TRIES = 3;
-const MAX_SEEN = 100;
+/** 이만큼 지나도 끝나지 않았으면 서버가 도중에 멈춘 것이다. */
+const STUCK_MS = 15 * 60_000;
+/** 확인한 곳을 이만큼 겹쳐 다시 본다. 메일이 검색에 늦게 잡혀도 놓치지 않는다. */
+const OVERLAP_MS = 60 * 60_000;
+const MAIL_BATCH = 25;
+const MAIL_PAGES = 5;
+const ISSUE_PAGE = 30;
 const NO_CHANGE = "변동 없음";
 
 interface Row extends Job {
   user_id: string;
-  chat_id: string | null;
   state: { seen?: string[]; last?: string; personal?: boolean };
+  checked_until: string;
   fails: number;
-  created_at: string;
 }
 
 interface Result {
@@ -35,106 +40,139 @@ interface Result {
   text: string | null;
   meta?: MessageMeta;
   state?: Row["state"];
+  /** 여기까지는 빠짐없이 봤다. 비우면 다음에도 같은 곳부터 본다. */
+  checked?: number;
+  /** 아직 남아 있어 곧바로 이어서 한다. */
+  again?: boolean;
 }
 
 /** 1분마다 불린다. 때가 된 일을 하나만 한다. 무료 요금제의 CPU와 외부 호출 한도를 한 번에 하나씩 나눠 쓴다. */
 export async function tick(env: Env, now = Date.now()): Promise<void> {
   const server = Db.asServer(env);
-  if (new Date(now).toISOString().slice(11, 16) === "18:00") await server.rpc("clean_up", {});
+  // 하루에 한 번만 하는 것은 DB가 가린다. 한 번 빠져도 다음 시간에 한다.
+  if (new Date(now).getUTCMinutes() === 0) await server.call("clean_up", {}).catch((error) => console.error("clean up", error));
   const [job] = await server.select<Row>("jobs", {
     enabled: "eq.true", next_run_at: `lt.${new Date(now).toISOString()}`, order: "next_run_at.asc", limit: 1,
   });
-  if (!job) return;
+  if (!job) return closeStuck(env, server, now);
 
-  // 먼저 다음 시각으로 옮긴다. 겹쳐 불려도 하나만 옮기고, 도중에 멈춰도 같은 알림이 되풀이되지 않는다.
+  // 먼저 다음 시각으로 옮긴다. 겹쳐 불려도 하나만 옮긴다.
   const next = nextRun(job, now);
-  const mine = { id: `eq.${job.id}`, user_id: `eq.${job.user_id}` };
-  const [claimed] = await server.update("jobs", { ...mine, enabled: "eq.true", next_run_at: `eq.${job.next_run_at}` }, {
-    last_run_at: new Date(now).toISOString(), ...(next ? { next_run_at: new Date(next).toISOString() } : { enabled: false }),
+  const started = new Date(now).toISOString();
+  const [claimed] = await server.update<Row>("jobs", { ...mine(job), enabled: "eq.true", next_run_at: `eq.${job.next_run_at}` }, {
+    last_run_at: started, last_status: "running", ...(next ? { next_run_at: new Date(next).toISOString() } : { enabled: false }),
   });
   if (!claimed) return;
 
-  const push = new Push(env, server, job.user_id);
-  const started_at = new Date(now).toISOString();
-  const log = (status: string, detail: object) => server.insert("runs", {
-    user_id: job.user_id, tool: `job_${job.kind}`, input: { title: job.title }, status, started_at, finished_at: new Date().toISOString(), ...detail,
-  }).catch((error) => console.error("run log", job.kind, error));
-
+  let done: { chat: string; run: string } | undefined;
   try {
-    const { text, meta, state } = await work(env, server, job, now);
-    if (text) {
-      const chatId = job.chat_id ?? (await server.insert<{ id: string }>("chats", { user_id: job.user_id, title: job.title })).id;
-      await server.insert("messages", { user_id: job.user_id, chat_id: chatId, role: "assistant", content: text, meta: meta ?? {} });
-      await server.update("chats", { id: `eq.${chatId}`, user_id: `eq.${job.user_id}` }, { updated_at: new Date().toISOString() });
-      // 여기부터 실패해도 결과는 대화에 남아 있다. 다시 돌리면 같은 글이 두 번 남는다.
-      const devices = await push.alert(job.title, text.replace(/[*#`]/g, "").replace(/\s+/g, " "), chatId)
-        .catch((error) => { console.error("alert", error); return 0; });
-      await server.update("jobs", mine, { chat_id: chatId, state: state ?? job.state, last_status: "changed", last_error: null, fails: 0 });
-      await log("succeeded", { chat_id: chatId, output: { summary: devices ? "알림을 보냈습니다." : "대화에 남겼습니다. 알림을 켠 기기가 없습니다." } });
-    } else {
-      // 변동이 없을 때는 기록을 쌓지 않는다. 마지막으로 확인한 시각은 자동 작업 화면에 나온다.
-      await server.update("jobs", mine, { state: state ?? job.state, last_status: "same", last_error: null, fails: 0 });
-    }
-  } catch (error) {
-    const message = publicMessage(error);
-    const fails = job.fails + 1;
-    // 자주 도는 일은 다음 차례가 곧 다시 하기다. 드문 일만 10분 뒤에 다시 하고, 세 번이면 그날은 그만둔다.
-    const often = !!job.every_minutes && job.every_minutes * 60_000 <= RETRY_MS * MAX_TRIES;
-    const giveUp = often ? fails === MAX_TRIES : fails % MAX_TRIES === 0;
-    const retry = !often && !giveUp ? { next_run_at: new Date(now + RETRY_MS).toISOString(), ...(next ? {} : { enabled: true }) } : {};
-    await server.update("jobs", mine, {
-      last_status: "failed", last_error: message, fails, ...retry,
+    const { text, meta = {}, state = job.state, checked, again = false } = await work(env, server, job, now);
+    const finish = () => server.rpc<{ chat: string; run: string }>("finish_job", {
+      p_job: job.id, p_user: job.user_id, p_started: started, p_text: text, p_meta: meta, p_state: state,
+      p_checked: new Date(checked ?? 0).toISOString(), p_again: again,
     });
-    await log("failed", { error: message });
-    if (giveUp) await push.alert(job.title, `세 번 시도했지만 하지 못했습니다. ${message}`, job.chat_id);
+    // 저장했는데 답만 끊겼을 수 있다. 같은 차례로 다시 불러도 두 번 남지 않는다.
+    [done] = await finish().catch(finish);
+  } catch (error) {
+    return fail(env, server, { ...claimed, fails: job.fails }, publicMessage(error), now);
   }
+  if (!done) return;
+  const devices = await new Push(env, server, job.user_id).signal().catch((error) => { console.error("signal", error); return 0; });
+  await server.update("runs", { id: `eq.${done.run}`, user_id: `eq.${job.user_id}` },
+    { output: { summary: devices ? "알림을 보냈습니다." : "대화에 남겼습니다. 알림을 받은 기기가 없습니다." } }).catch((error) => console.error("run log", error));
 }
 
-function work(env: Env, server: Db, job: Row, now: number): Promise<Result> {
+const mine = (job: Row) => ({ id: `eq.${job.id}`, user_id: `eq.${job.user_id}` });
+
+/** 끝맺지 못한 일을 실패로 적고, 드문 일이면 다시 할 시각을 잡는다. 그사이 끝났으면 건드리지 않는다. */
+async function fail(env: Env, server: Db, job: Row, message: string, now: number): Promise<void> {
+  const fails = job.fails + 1;
+  // 자주 도는 일은 다음 차례가 곧 다시 하기다. 드문 일만 10분 뒤에 다시 하고, 세 번이면 그날은 그만둔다.
+  const often = !!job.every_minutes && job.every_minutes * 60_000 <= RETRY_MS * MAX_TRIES;
+  const giveUp = often ? fails === MAX_TRIES : fails % MAX_TRIES === 0;
+  // 한 번만 하는 일은 시작할 때 꺼졌으므로 다시 켠다.
+  const again = !often && !giveUp ? { next_run_at: new Date(now + RETRY_MS).toISOString(), ...(job.run_date ? { enabled: true } : {}) } : {};
+  const [failed] = await server.update("jobs", { ...mine(job), last_status: "eq.running", last_run_at: `eq.${job.last_run_at}` },
+    { last_status: "failed", last_error: message, fails, ...again });
+  if (!failed) return;
+  await server.insert("runs", {
+    user_id: job.user_id, tool: `job_${job.kind}`, input: {}, status: "failed", error: message, started_at: job.last_run_at, finished_at: new Date().toISOString(),
+  }).catch((error) => console.error("run log", job.kind, error));
+  if (giveUp) await new Push(env, server, job.user_id).alert(job.title, `세 번 시도했지만 하지 못했습니다. ${message}`, job.chat_id);
+}
+
+async function closeStuck(env: Env, server: Db, now: number): Promise<void> {
+  const [job] = await server.select<Row>("jobs", { last_status: "eq.running", last_run_at: `lt.${new Date(now - STUCK_MS).toISOString()}`, limit: 1 });
+  if (job) await fail(env, server, job, "도중에 끊겼습니다.", now);
+}
+
+async function work(env: Env, server: Db, job: Row, now: number): Promise<Result> {
   const db = Db.asOwner(env, job.user_id);
   const keys = new KeyStore(env, server, job.user_id);
   const connections = new Connections(env, server, job.user_id);
   const base = { userId: job.user_id, db, secret: keys.reveal.bind(keys), access: connections.access.bind(connections) };
   const ctx: ToolContext = { ...base, sawOutsideText: false, sawPersonal: false };
-  // 지난번에 확인한 때. 조금 겹쳐 보고 이미 본 것은 뺀다.
-  const since = Date.parse(job.last_run_at ?? job.created_at) - 60 * 60_000;
-  if (job.kind === "remind") return Promise.resolve({ text: job.detail });
-  if (job.kind === "mail") return newMail(job, ctx, Math.max(since, Date.parse(job.created_at)));
-  if (job.kind === "github") return newIssues(job, ctx, Math.max(since, Date.parse(job.created_at)));
+  if (job.kind === "remind") return { text: job.detail };
+  if (job.kind === "mail") return newMail(job, ctx, now);
+  if (job.kind === "github") return newIssues(job, ctx, now);
+  if (!(await server.call<boolean>("use_ai_run", { p_user: job.user_id, p_cap: MAX_AI_RUNS }))) throw new UserError(`자동 작업이 오늘 AI를 쓸 수 있는 ${MAX_AI_RUNS}번을 다 썼습니다.`);
   return ask(job, db, keys, connections, new Gate(UNATTENDED, server, base), now);
 }
 
-const remember = (job: Row, ids: string[]) => ({ ...job.state, seen: [...ids, ...(job.state.seen ?? [])].slice(0, MAX_SEEN) });
-
 /** AI를 쓰지 않는다. 메일 내용이 AI 회사로 가지 않고 무료 한도도 쓰지 않는다. */
-async function newMail(job: Row, ctx: ToolContext, since: number): Promise<Result> {
+async function newMail(job: Row, ctx: ToolContext, now: number): Promise<Result> {
   const token = await gmail(ctx);
-  const search = new URLSearchParams({ q: `(${job.detail}) after:${Math.floor(since / 1000)}`, maxResults: "10" });
-  const { messages = [] } = await googleGet<{ messages?: { id: string }[] }>(token, `/gmail/v1/users/me/messages?${search}`);
-  const fresh = messages.map((m) => m.id).filter((id) => !job.state.seen?.includes(id));
-  if (!fresh.length) return { text: null };
-  const found = await googleBatch<Mail>(token, "gmail/v1",
-    fresh.map((id) => `/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`));
-  const mails = found.filter((m) => m !== null);
-  if (!mails.length) return { text: null };
-  const name = (from: string) => from.replace(/\s*<[^>]*>/, "").replace(/"/g, "").trim() || from || "보낸 사람 없음";
+  const from = Date.parse(job.checked_until);
+  const found: string[] = [];
+  for (let page: string | undefined = "", i = 0; page !== undefined; i++) {
+    // 끝까지 보지 못하면 가장 오래된 것부터 빠진다. 조용히 놓치느니 실패로 알린다.
+    if (i === MAIL_PAGES) throw new UserError("확인할 메일이 너무 많습니다. 조건을 좁혀 다시 만들어 주세요.");
+    const search: URLSearchParams = new URLSearchParams({ q: `(${job.detail}) after:${Math.floor(from / 1000)}`, maxResults: "500", ...(page && { pageToken: page }) });
+    const list: { messages?: { id: string }[]; nextPageToken?: string } = await googleGet(token, `/gmail/v1/users/me/messages?${search}`);
+    found.push(...(list.messages ?? []).map((m) => m.id));
+    page = list.nextPageToken;
+  }
+  const seen = new Set(job.state.seen);
+  // Gmail은 최신순으로 준다. 오래된 것부터 알리고 남은 것은 다음 차례에 잇는다.
+  const fresh = found.filter((id) => !seen.has(id)).reverse();
+  const batch = fresh.slice(0, MAIL_BATCH);
+  const missed = new Set<string>();
+  const mails = (await googleBatch<Mail>(token, "gmail/v1",
+    batch.map((id) => `/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`),
+    // 그사이 지운 메일은 본 것으로 치고, 잠깐 읽지 못한 메일은 다음에 다시 읽는다.
+    (i, status) => { if (status !== 404) missed.add(batch[i]!); })).filter((m) => m !== null);
+  for (const id of batch) if (!missed.has(id)) seen.add(id);
+  const again = fresh.length > batch.length;
+  const complete = !again && !missed.size;
+  const rest = { state: { seen: found.filter((id) => seen.has(id)) }, again, ...(complete ? { checked: now - OVERLAP_MS } : {}) };
+  if (!mails.length) return { text: null, ...rest };
+  const name = (sender: string) => sender.replace(/\s*<[^>]*>/, "").replace(/"/g, "").trim() || sender || "보낸 사람 없음";
   return {
+    ...rest,
     text: mails.map((m) => `- ${name(header(m, "from"))}: ${header(m, "subject") || "제목 없음"}`).join("\n"),
     meta: { outside: true, personal: true, tools: [trace("search_mail", "새 메일 확인", mails.map((m) => ({ title: header(m, "subject") || "제목 없음", url: link(m.id) })))] },
-    state: remember(job, mails.map((m) => m.id)),
   };
 }
 
-async function newIssues(job: Row, ctx: ToolContext, since: number): Promise<Result> {
+async function newIssues(job: Row, ctx: ToolContext, now: number): Promise<Result> {
   const { token } = await ctx.access("github");
+  // 오래된 변동부터 한 쪽씩 읽는다. 쪽이 가득 찼으면 마지막 것의 시각까지만 봤다고 적고 곧바로 잇는다.
   const { data } = await githubGet<{ number: number; title: string; updated_at: string; html_url: string; pull_request?: object; state: string }[]>(
-    token, `/repos/${job.detail}/issues?state=all&sort=updated&per_page=20&since=${new Date(since).toISOString()}`);
-  const fresh = data.filter((i) => !job.state.seen?.includes(`${i.number}:${i.updated_at}`));
-  if (!fresh.length) return { text: null };
+    token, `/repos/${job.detail}/issues?state=all&sort=updated&direction=asc&per_page=${ISSUE_PAGE}&since=${new Date(job.checked_until).toISOString()}`);
+  const key = (i: { number: number; updated_at: string }) => `${i.number}:${i.updated_at}`;
+  const fresh = data.filter((i) => !job.state.seen?.includes(key(i)));
+  const again = data.length === ISSUE_PAGE;
+  const last = Date.parse(data.at(-1)?.updated_at ?? "");
+  const rest = {
+    state: { seen: data.map(key) }, again,
+    // 한 쪽이 모두 이미 본 것이면 같은 자리를 맴돌지 않게 1초 넘어간다.
+    checked: !again ? now - OVERLAP_MS : fresh.length ? last : last + 1000,
+  };
+  if (!fresh.length) return { text: null, ...rest };
   return {
+    ...rest,
     text: fresh.map((i) => `- ${i.pull_request ? "PR" : "이슈"} #${i.number} ${i.title}${i.state === "closed" ? " (닫힘)" : ""}`).join("\n"),
     meta: { outside: true, personal: true, tools: [trace("github_list", "GitHub 변동 확인", fresh.map((i) => ({ title: `#${i.number} ${i.title}`, url: i.html_url })))] },
-    state: remember(job, fresh.map((i) => `${i.number}:${i.updated_at}`)),
   };
 }
 

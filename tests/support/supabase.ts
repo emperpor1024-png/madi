@@ -96,6 +96,9 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
       await client.query(`set local role ${role}`);
       const { rows } = await client.query(sql, values);
       await client.query("commit");
+      // PostgREST는 값 하나를 돌려주는 함수의 결과를 줄로 감싸지 않는다.
+      const name = target.startsWith("rpc/") ? target.slice(4) : null;
+      if (name && rows.length === 1 && Object.keys(rows[0]).join() === name) return Response.json(rows[0][name]);
       return Response.json(rows);
     } catch (error) {
       await client.query("rollback");

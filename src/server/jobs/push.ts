@@ -29,7 +29,9 @@ export class Push {
   async subscribe(endpoint: string, origin: string): Promise<void> {
     const url = URL.canParse(endpoint) ? new URL(endpoint) : null;
     if (url?.protocol !== "https:" || !HOSTS.test(url.hostname)) throw new UserError("이 브라우저의 알림은 지원하지 않습니다.");
-    await this.server.insert("push_subscriptions", { endpoint, user_id: this.userId, origin }, "endpoint");
+    // 켜기 전의 알림까지 한꺼번에 받지 않게, 지금까지의 것은 받은 것으로 친다.
+    const [last] = await this.server.select<{ id: number }>("alerts", { select: "id", user_id: `eq.${this.userId}`, order: "id.desc", limit: 1 });
+    await this.server.insert("push_subscriptions", { endpoint, user_id: this.userId, origin, last_alert: last?.id ?? 0 }, "endpoint");
   }
 
   async unsubscribe(endpoint: string): Promise<void> {
@@ -39,6 +41,11 @@ export class Push {
   /** 알림을 남기고 켜 둔 기기를 깨운다. 신호를 받은 기기 수를 돌려준다. */
   async alert(title: string, body: string, chatId: string | null): Promise<number> {
     await this.server.insert("alerts", { user_id: this.userId, title, body: body.slice(0, 300), chat_id: chatId });
+    return this.signal();
+  }
+
+  /** 켜 둔 기기를 깨운다. 신호를 받은 기기 수를 돌려준다. */
+  async signal(): Promise<number> {
     const [devices, key] = await Promise.all([
       this.server.select<Subscription>("push_subscriptions", { user_id: `eq.${this.userId}`, order: "created_at.desc", limit: MAX_DEVICES }),
       this.key(),
@@ -61,9 +68,9 @@ export class Push {
     return sent.filter(Boolean).length;
   }
 
-  /** 아직 보여 주지 않은 알림을 가져가며 표시한다. */
-  take(): Promise<{ id: string; title: string; body: string; chat_id: string | null }[]> {
-    return this.server.update("alerts", { user_id: `eq.${this.userId}`, taken: "eq.false" }, { taken: true });
+  /** 이 기기가 아직 보여 주지 않은 알림을 가져간다. */
+  take(endpoint: string): Promise<{ id: number; title: string; body: string; chat_id: string | null }[]> {
+    return this.server.rpc("take_alerts", { p_user: this.userId, p_endpoint: endpoint });
   }
 
   private async key(): Promise<Key | undefined> {

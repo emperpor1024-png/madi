@@ -3,9 +3,9 @@ import { startPostgres } from "./support/postgres";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
-const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings", "jobs", "alerts", "push_subscriptions", "push_keys"];
+const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings", "jobs", "alerts", "push_subscriptions", "push_keys", "ai_days", "chores"];
 /** 서버 키만 접근하는 표 */
-const SERVER_ONLY = ["secrets", "connections", "oauth_transactions", "alerts", "push_subscriptions", "push_keys"];
+const SERVER_ONLY = ["secrets", "connections", "oauth_transactions", "alerts", "push_subscriptions", "push_keys", "ai_days", "chores"];
 let db: Awaited<ReturnType<typeof startPostgres>>;
 
 async function as(role: string, sub: string | null, sql: string, values: unknown[] = []) {
@@ -73,6 +73,14 @@ test("다른 사람 이름으로 쓰거나 남의 대화에 끼어들 수 없다
   const { rows: [chat] } = await db.pool.query("select id from chats");
   await expect(as("authenticated", B, "insert into messages (chat_id, role, content) values ($1, 'user', 'x')", [chat.id]))
     .rejects.toThrow(/foreign key/);
+});
+
+test("자동 작업의 처리 상태와 커서는 본인도 바꿀 수 없고, 남의 이름으로 만들 수 없다", async () => {
+  for (const sql of ["update jobs set state = '{}'", "update jobs set checked_until = now()", "update jobs set last_status = 'same'", "update jobs set detail = 'x'"]) {
+    await expect(as("authenticated", A, sql), sql).rejects.toThrow(/permission denied/);
+  }
+  await expect(as("authenticated", B, "insert into jobs (user_id, kind, title, detail, every_minutes, next_run_at) values ($1, 'brief', 'a', 'a', 15, now())", [A])).rejects.toThrow(/permission denied/);
+  await expect(as("authenticated", A, "select public.use_ai_run($1, 100)", [A])).rejects.toThrow(/permission denied/);
 });
 
 test("첫 계정 뒤의 가입은 거부한다", async () => {

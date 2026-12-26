@@ -31,6 +31,8 @@ export async function startHarness() {
     keyCheckStatus: 200,
     loginBlocked: false,
     /** DB 요청을 일부러 실패시킨다. */
+    /** DB는 처리했는데 답이 오다가 끊긴다. */
+    loseReply: (_: { table: string }) => false,
     breakDb: (_: { method: string; table: string; body: string }) => false,
   };
   const realFetch = globalThis.fetch;
@@ -43,7 +45,8 @@ export async function startHarness() {
     if (request.url.startsWith(URL_BASE)) {
       const table = url.pathname.split("/").at(-1)!;
       if (state.breakDb({ method: request.method, table, body: await request.clone().text() })) return new Response("down", { status: 503 });
-      return supabase.handle(request);
+      const response = await supabase.handle(request);
+      return state.loseReply({ table }) ? new Response("lost", { status: 502 }) : response;
     }
     const outside = services.handle(request);
     if (outside) return outside;

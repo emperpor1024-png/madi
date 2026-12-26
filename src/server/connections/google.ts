@@ -126,7 +126,7 @@ export async function googleWrite<T>(
  * 여러 읽기를 외부 호출 한 번으로 묶는다. 무료 요금제의 호출 50번 한도를 아낀다.
  * 결과는 요청한 순서대로이고, 실패한 것은 null이다.
  */
-export async function googleBatch<T>(accessToken: string, api: "gmail/v1" | "calendar/v3", paths: string[]): Promise<(T | null)[]> {
+export async function googleBatch<T>(accessToken: string, api: "gmail/v1" | "calendar/v3", paths: string[], onFail?: (index: number, status: number) => void): Promise<(T | null)[]> {
   if (!paths.length) return [];
   const boundary = `madi_${crypto.randomUUID()}`;
   const parts = paths.map((path, i) =>
@@ -147,6 +147,7 @@ export async function googleBatch<T>(accessToken: string, api: "gmail/v1" | "cal
     return { status, json };
   });
   if (results.length !== paths.length) throw new Error(`google batch: ${results.length} of ${paths.length}`);
-  if (results.every((r) => r.status >= 400)) throw fail(results[0]!.status, results[0]!.json);
+  results.forEach((r, i) => r.status >= 400 && onFail?.(i, r.status));
+  if (!onFail && results.every((r) => r.status >= 400)) throw fail(results[0]!.status, results[0]!.json);
   return results.map((r) => (r.status < 400 ? (JSON.parse(r.json) as T) : null));
 }

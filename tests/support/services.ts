@@ -37,6 +37,10 @@ export function fakeServices() {
     drafts: [] as { raw: string; threadId?: string }[],
     sent: [] as { raw: string; threadId?: string }[],
     events: {} as Record<string, Record<string, unknown>>,
+    /** 채우면 기본 메일함 대신 쓴다. 최신이 앞이다. broken은 잠깐 읽지 못하는 메일 */
+    inbox: null as string[] | null, broken: [] as string[],
+    /** 채우면 기본 이슈 목록 대신 쓴다. */
+    issues: null as { number: number; title: string; state: string; updated_at: string; html_url: string }[] | null,
     pushes: [] as { host: string; auth: string; body: string }[], pushStatus: 201,
     posts: [] as { path: string; body: string; title?: string }[],
   };
@@ -89,8 +93,10 @@ export function fakeServices() {
     if (url.pathname.startsWith("/batch/")) {
       const paths = [...(await request.text()).matchAll(/^GET (\S+)/gm)].map((m) => m[1]!);
       const parts = paths.map((path, i) => {
-        const found = api(new URL(path, "https://x"));
-        return `--batch_abc\r\nContent-Type: application/http\r\nContent-ID: <response-${i}>\r\n\r\nHTTP/1.1 ${found ? "200 OK" : "404 Not Found"}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(found ?? { error: {} }, null, 2)}\r\n`;
+        const url = new URL(path, "https://x");
+        const busy = state.broken.includes(url.pathname.split("/").at(-1)!);
+        const found = busy ? undefined : api(url);
+        return `--batch_abc\r\nContent-Type: application/http\r\nContent-ID: <response-${i}>\r\n\r\nHTTP/1.1 ${found ? "200 OK" : busy ? "429 Too Many Requests" : "404 Not Found"}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(found ?? { error: {} }, null, 2)}\r\n`;
       });
       return new Response(`${parts.join("")}--batch_abc--`, { headers: { "content-type": "multipart/mixed; boundary=batch_abc" } });
     }
@@ -108,6 +114,15 @@ export function fakeServices() {
     }
     const event = url.pathname.match(/\/events\/([^/]+)$/);
     if (event) return state.events[event[1]!];
+    if (state.inbox && url.pathname.endsWith("/messages")) {
+      const from = Number(url.searchParams.get("pageToken") ?? 0);
+      const to = from + Math.min(Number(url.searchParams.get("maxResults")), 40);
+      return { messages: state.inbox.slice(from, to).map((id) => ({ id })), ...(to < state.inbox.length ? { nextPageToken: String(to) } : {}) };
+    }
+    if (state.inbox && url.pathname.includes("/messages/")) {
+      const id = url.pathname.split("/").at(-1)!;
+      return { id, payload: { headers: [{ name: "From", value: "a@b.c" }, { name: "Subject", value: `제목 ${id}` }] } };
+    }
     if (url.pathname.endsWith("/messages")) return { messages: [...Object.keys(MAILS), "missing1"].map((id) => ({ id })) };
     if (url.pathname.includes("/messages/")) return MAILS[url.pathname.split("/").at(-1)!];
     if (url.pathname.endsWith("/calendarList")) {
@@ -127,7 +142,12 @@ export function fakeServices() {
     }
     const posts = state.posts.filter((p) => p.path === url.pathname).map((p) => ({ ...p, number: 7, html_url: "https://github.com/me/app/issues/7" }));
     if (posts.length) return Response.json(posts);
-    const issue = { number: 1, title: "버그", state: "open", body: "본문", html_url: "https://github.com/me/app/issues/1", updated_at: "x", comments: 23, user: { login: "me" }, labels: [] };
+    const issue = { number: 1, title: "버그", state: "open", body: "본문", html_url: "https://github.com/me/app/issues/1", updated_at: "2026-12-26T00:00:00Z", comments: 23, user: { login: "me" }, labels: [] };
+    if (state.issues && url.pathname === "/repos/me/app/issues") {
+      const since = Date.parse(url.searchParams.get("since")!);
+      return Response.json(state.issues.filter((i) => Date.parse(i.updated_at) >= since)
+        .sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at)).slice(0, Number(url.searchParams.get("per_page"))));
+    }
     const routes: Record<string, unknown> = {
       "/user": { login: "me-gh" },
       "/repos/me/app": { full_name: "me/app", private: true },
@@ -146,7 +166,7 @@ export function fakeServices() {
     state,
     handle(request: Request): Promise<Response> | Response | null {
       const url = new URL(request.url);
-      if (url.hostname.endsWith("push.apple.com")) {
+      if (url.hostname.endsWith("push.apple.com") || url.hostname === "fcm.googleapis.com") {
         return request.text().then((body) => {
           state.pushes.push({ host: url.hostname, auth: request.headers.get("authorization")!, body });
           return new Response(null, { status: state.pushStatus });

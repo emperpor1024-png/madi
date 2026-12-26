@@ -31,6 +31,9 @@ export function scheduleText({ every_minutes, at_time, weekdays, run_date }: Sch
   return weekdays.length ? `매주 ${[...weekdays].sort().map((d) => DAYS[d]).join(", ")}요일 ${time}` : `매일 ${time}`;
 }
 
+/** Groq 무료는 하루 100번 요청할 수 있고, 한 번 도는 데 보통 2~3번 쓴다. 대화할 몫을 남긴다. */
+export const MAX_AI_RUNS = 16;
+
 /** AI를 쓰는 일이 하루에 몇 번 도는지. AI 무료 한도를 혼자 다 쓰지 않게 만들 때 센다. */
 export function aiRunsPerDay(job: Schedule & Pick<Job, "kind">): number {
   if (job.kind !== "brief" && job.kind !== "watch") return 0;

@@ -16,7 +16,8 @@ export function JobsPage() {
 }
 
 const status = (job: JobView) =>
-  !job.enabled ? (job.run_date && job.last_run_at ? "끝남" : "꺼짐")
+  !job.enabled && job.last_status !== "running" ? (job.run_date && job.last_run_at ? "끝남" : "꺼짐")
+    : job.last_status === "running" ? "하는 중"
     : job.last_status === "failed" ? "실패"
     : `다음 ${when(job.next_run_at, true)}`;
 

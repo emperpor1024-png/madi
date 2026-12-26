@@ -46,7 +46,13 @@ export class Db {
     return this.send("DELETE", table, query, undefined, "return=representation");
   }
 
+  /** 줄을 돌려주는 함수 */
   rpc<T>(name: string, args: object): Promise<T[]> {
+    return this.call(name, args);
+  }
+
+  /** 값 하나를 돌려주는 함수 */
+  call<T>(name: string, args: object): Promise<T> {
     return this.send("POST", `rpc/${name}`, {}, args);
   }
 

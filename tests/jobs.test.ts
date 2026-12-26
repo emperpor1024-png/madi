@@ -20,9 +20,8 @@ beforeAll(async () => {
 afterAll(() => h.stop());
 
 beforeEach(async () => {
-  await h.pool.query("truncate chats, messages, approvals, runs, jobs, alerts cascade");
-  h.services.pushes = [];
-  h.services.pushStatus = 201;
+  await h.pool.query("truncate chats, messages, approvals, runs, jobs, alerts, ai_days, chores cascade");
+  Object.assign(h.services, { pushes: [], pushStatus: 201, inbox: null, broken: [], issues: null });
   h.state.llmRequests = [];
   h.state.breakDb = () => false;
 });
@@ -43,6 +42,7 @@ async function add(args: object) {
 // 흉내 낸 데이터 API는 시각을 1000분의 1초까지만 돌려준다.
 const due = () => h.pool.query("update jobs set next_run_at = date_trunc('second', now()) - interval '1 second'");
 const job = async () => (await h.pool.query("select * from jobs")).rows[0];
+const take = (endpoint: string) => h.json("POST", "/alerts/take", { endpoint });
 const jobMessages = async () => (await h.pool.query("select m.* from messages m join jobs j on j.chat_id = m.chat_id order by m.id")).rows;
 
 test("다음 시각은 서울 시각으로 정한다", () => {
@@ -74,8 +74,8 @@ test("알림은 때가 되면 한 번만 오고, 푸시에는 내용이 실리�
 
   expect(await job()).toMatchObject({ enabled: false, last_status: "changed" });
   expect((await jobMessages()).map((m) => m.content)).toEqual(["약 드세요"]);
-  expect(await h.json("POST", "/alerts/take")).toMatchObject([{ title: "약", body: "약 드세요" }]);
-  expect(await h.json("POST", "/alerts/take")).toEqual([]);
+  expect((await take(DEVICE)).at(0)).toMatchObject({ title: "약", body: "약 드세요" });
+  expect(await take(DEVICE)).toEqual([]);
   expect(h.state.llmRequests).toHaveLength(0);
 });
 
@@ -84,12 +84,10 @@ test("새 메일은 AI 없이 확인하고, 본 메일은 다시 알리지 않�
   await h.tick();
   expect(h.state.llmRequests).toHaveLength(0);
   const [message] = await jobMessages();
-  expect(message.content).toBe("- 김대리: 12월 견적\n- 보낸 사람 없음: 뉴스레터");
+  expect(message.content).toBe("- 보낸 사람 없음: 뉴스레터\n- 김대리: 12월 견적");
   expect(message.meta).toMatchObject({ outside: true, personal: true });
   expect(JSON.stringify((await h.pool.query("select * from runs where tool like 'job_%'")).rows)).not.toContain("견적");
 
-  // 흉내 낸 Gmail은 읽을 수 없는 메일 하나를 늘 함께 찾아 준다.
-  await h.pool.query(`update jobs set state = jsonb_set(state, '{seen}', state -> 'seen' || '["missing1"]')`);
   await due();
   await h.tick();
   expect(await jobMessages()).toHaveLength(1);
@@ -223,8 +221,120 @@ test("하루에 한 번 오래된 기록을 치우되 대화는 남긴다", asyn
   const { rows: [chat] } = await h.pool.query("insert into chats (user_id, title) values ($1, 'a') returning id", [OWNER.id]);
   await h.pool.query("insert into runs (user_id, tool, started_at) values ($1, 'old', now() - interval '91 days'), ($1, 'new', now())", [OWNER.id]);
   await h.pool.query("insert into approvals (user_id, chat_id, tool, args, preview, created_at, expires_at) values ($1, $2, 't', '{\"a\":1}', '{\"title\":\"제목\",\"fields\":[{\"label\":\"내용\",\"value\":\"비밀\"}],\"confirm\":\"보내기\"}', now() - interval '91 days', now() - interval '90 days')", [OWNER.id, chat.id]);
-  await h.pool.query("select public.clean_up()");
+  expect((await h.pool.query("select public.clean_up() as done")).rows[0].done).toBe(true);
+  expect((await h.pool.query("select public.clean_up() as done")).rows[0].done).toBe(false);
   expect((await h.pool.query("select tool from runs")).rows).toEqual([{ tool: "new" }]);
   expect((await h.pool.query("select args, preview from approvals")).rows).toEqual([{ args: {}, preview: { title: "제목", fields: [], confirm: "" } }]);
   expect((await h.pool.query("select 1 from chats")).rows).toHaveLength(1);
+});
+
+test("한 번에 읽는 양보다 많은 메일이 와도 모두 한 번씩 알린다", async () => {
+  await add({ kind: "mail", title: "새 메일", detail: "in:inbox" });
+  const ids = Array.from({ length: 90 }, (_, i) => `m${String(i).padStart(4, "0")}`);
+  h.services.inbox = [...ids].reverse();
+  h.services.broken = ["m0003"];
+  const start = (await job()).checked_until.getTime();
+  for (let i = 0; i < 4; i++) {
+    await due();
+    await h.tick();
+  }
+  // 잠깐 읽지 못한 메일이 남아 있는 동안은 본 곳을 앞으로 옮기지 않는다.
+  expect((await job()).checked_until.getTime()).toBe(start);
+  h.services.broken = [];
+  await due();
+  await h.tick();
+  await due();
+  await h.tick();
+  const lines = (await jobMessages()).flatMap((m) => m.content.split("\n"));
+  expect(lines).toHaveLength(90);
+  expect(new Set(lines.map((l) => l.split("제목 ")[1]))).toEqual(new Set(ids));
+});
+
+test("GitHub 변동도 한 쪽이 넘으면 이어서 모두 알린다", async () => {
+  await add({ kind: "github", title: "앱", detail: "me/app" });
+  h.services.issues = Array.from({ length: 70 }, (_, i) => ({
+    number: i + 1, title: `이슈${i + 1}`, state: "open", html_url: "https://github.com/x", updated_at: new Date(Date.now() + i * 1000).toISOString().replace(/\.\d+/, ""),
+  }));
+  await h.pool.query("update jobs set checked_until = now() - interval '1 minute'");
+  for (let i = 0; i < 5; i++) {
+    await due();
+    await h.tick();
+  }
+  const numbers = (await jobMessages()).flatMap((m) => m.content.split("\n")).map((l) => Number(l.match(/#(\d+)/)![1]));
+  expect(numbers).toEqual(Array.from({ length: 70 }, (_, i) => i + 1));
+});
+
+test("오래 실패해도 그사이 온 것을 놓치지 않는다", async () => {
+  await add({ kind: "mail", title: "새 메일", detail: "in:inbox" });
+  await h.pool.query("update jobs set checked_until = now() - interval '9 hours'");
+  const before = (await job()).checked_until.getTime();
+  h.state.breakDb = ({ table, method }) => table === "connections" && method === "GET";
+  await due();
+  await h.tick();
+  expect((await job()).checked_until.getTime()).toBe(before);
+  h.state.breakDb = () => false;
+  h.services.queries = [];
+  await due();
+  await h.tick();
+  expect(decodeURIComponent(h.services.queries.find((q) => q.includes("/messages?"))!)).toContain(`after:${Math.floor(before / 1000)}`);
+  expect(await jobMessages()).toHaveLength(1);
+});
+
+test("저장한 뒤 답이 끊기거나 저장하지 못해도 글과 알림은 정확히 하나다", async () => {
+  await add({ kind: "mail", title: "새 메일", detail: "in:inbox" });
+  // 두 번 다 저장하지 못한다. 아무것도 남지 않아야 한다.
+  h.state.breakDb = ({ table }) => table === "finish_job";
+  await h.tick();
+  expect(await job()).toMatchObject({ last_status: "failed", state: {}, chat_id: null });
+  expect((await h.pool.query("select 1 from alerts")).rows).toHaveLength(0);
+
+  // 저장은 됐는데 답만 잃는다.
+  h.state.breakDb = () => false;
+  let calls = 0;
+  h.state.loseReply = ({ table }) => table === "finish_job" && ++calls === 1;
+  await due();
+  await h.tick();
+  h.state.loseReply = () => false;
+  expect(calls).toBe(2);
+  expect((await job()).last_status).toBe("changed");
+  await due();
+  await h.tick();
+  expect(await jobMessages()).toHaveLength(1);
+  expect((await h.pool.query("select 1 from alerts")).rows).toHaveLength(1);
+  expect(h.services.pushes).toHaveLength(1);
+});
+
+test("도중에 멈춘 일은 실패로 적고 다시 한다", async () => {
+  await add({ kind: "remind", title: "약", detail: "약", at_time: "08:00", run_date: "2030-01-01" });
+  await h.pool.query("update jobs set enabled = false, last_status = 'running', last_run_at = date_trunc('second', now()) - interval '20 minutes'");
+  await h.tick();
+  expect(await job()).toMatchObject({ enabled: true, last_status: "failed", last_error: "도중에 끊겼습니다." });
+  await due();
+  await h.tick();
+  expect(await jobMessages()).toHaveLength(1);
+});
+
+test("하루 AI 몫은 동시에 불러도 16번이고, 표에 직접 넣은 작업도 넘지 못한다", async () => {
+  const used = await Promise.all(Array.from({ length: 30 }, () => h.pool.query("select public.use_ai_run($1, 16) as ok", [OWNER.id])));
+  expect(used.filter((r) => r.rows[0].ok)).toHaveLength(16);
+  await h.pool.query("insert into jobs (user_id, kind, title, detail, every_minutes, next_run_at) values ($1, 'brief', 'a', 'a', 10, now() - interval '1 minute')", [OWNER.id]);
+  await due();
+  await h.tick();
+  expect(h.state.llmRequests).toHaveLength(0);
+  expect((await job()).last_error).toContain("16번");
+});
+
+test("두 기기가 저마다 알림 내용을 받고, 켜기 전의 알림은 받지 않는다", async () => {
+  const second = "https://fcm.googleapis.com/second";
+  await h.pool.query("insert into alerts (user_id, title, body) values ($1, '옛날', 'x')", [OWNER.id]);
+  await h.call("POST", "/push", { endpoint: DEVICE });
+  await h.call("POST", "/push", { endpoint: second });
+  await Promise.all([take(DEVICE), take(second)]);
+  await add({ kind: "remind", title: "약", detail: "약 드세요", at_time: "08:00" });
+  await due();
+  await h.tick();
+  const both = await Promise.all([take(DEVICE), take(second)]);
+  expect(both.map((list) => list.map((a: { body: string }) => a.body))).toEqual([["약 드세요"], ["약 드세요"]]);
+  expect(await take("https://web.push.apple.com/unknown")).toEqual([]);
+  await h.call("DELETE", "/push", { endpoint: second });
 });

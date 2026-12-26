@@ -328,7 +328,7 @@ app.delete("/push", async (c) => {
 
 // 신호를 받은 기기가 보여 줄 내용을 가져간다.
 app.post("/alerts/take", async (c) =>
-  c.json((await services(c).push.take()).map(({ id, title, body, chat_id }) => ({ id, title, body, chat_id }))));
+  c.json(await services(c).push.take((await body(c, Endpoint)).endpoint)));
 
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 
