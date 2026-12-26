@@ -22,7 +22,7 @@ interface Letter {
   subject: string;
   body: string;
   /** 답장할 메일 */
-  original?: { threadId: string; messageId: string; references: string; title: string };
+  original?: { threadId: string; messageId?: string; references: string[]; title: string };
 }
 
 function base64(bytes: Uint8Array): string {
@@ -56,7 +56,7 @@ export function compose(letter: Letter, mark?: string): string {
     `Subject: ${encodeSubject(subject)}`,
     ...(original?.messageId ? [
       `In-Reply-To: ${original.messageId}`,
-      `References: ${[original.references, original.messageId].filter(Boolean).join(" ").split(/\s+/).join("\r\n ")}`,
+      `References: ${[...original.references, original.messageId].join("\r\n ")}`,
     ] : []),
     ...(mark ? [`${MARK}: ${mark}`] : []),
     "MIME-Version: 1.0",
@@ -71,6 +71,9 @@ const outgoing = (letter: Letter, mark?: string) => ({
   raw: encode(compose(letter, mark)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
   ...(letter.original ? { threadId: letter.original.threadId } : {}),
 });
+
+/** 받은 메일의 머리글은 남이 쓴 값이다. 번호 꼴인 것만 골라 줄바꿈으로 새 머리글이 끼어들지 못하게 한다. */
+const messageIds = (value: string): string[] => value.match(/<[!-;=?-~]+>/g) ?? [];
 
 async function writable(ctx: ToolContext) {
   const access = await ctx.access("google");
@@ -92,7 +95,7 @@ async function prepare(args: { to: string[]; cc: string[]; subject: string; body
     ...rest,
     // 제목이 달라지면 Gmail이 같은 대화로 묶지 않는다.
     subject: /^re:/i.test(title) ? title : `Re: ${title}`,
-    original: { threadId: mail.threadId ?? "", messageId: header(mail, "message-id").trim(), references: header(mail, "references").trim(), title },
+    original: { threadId: mail.threadId ?? "", messageId: messageIds(header(mail, "message-id"))[0], references: messageIds(header(mail, "references")).slice(-20), title },
   };
 }
 

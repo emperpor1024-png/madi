@@ -68,7 +68,9 @@ test("답장은 원래 메일의 제목과 대화를 잇는다", async () => {
   expect(field(approval, "제목")).toBe("Re: 12월 견적");
   await approve(approval);
   expect(h.services.sent[0]!.threadId).toBe("thread1");
-  expect(raw(h.services.sent[0]!)).toContain("In-Reply-To: <orig@example.com>\r\nReferences: <orig@example.com>");
+  expect(raw(h.services.sent[0]!)).toContain("In-Reply-To: <orig@example.com>\r\nReferences: <a@x>\r\n <b@x>\r\n <orig@example.com>\r\n");
+  // 받은 메일의 머리글에 숨은 줄바꿈이 새 머리글이 되지 않는다.
+  expect(raw(h.services.sent[0]!)).not.toContain("spy@");
 });
 
 test("줄바꿈으로 머리글을 끼워 넣거나 주소가 아닌 값은 카드도 만들지 않는다", async () => {
