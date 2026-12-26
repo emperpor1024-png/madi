@@ -4,7 +4,7 @@ import { isDone } from "../shared/voice";
 import { type Answering, api, ApiError } from "./api";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, myVoice, prime, saveVoice, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, hush, myVoice, pitch, prime, saveVoice, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -74,7 +74,7 @@ export function HandsFree({ working, last, chat, onSay }: {
   const leave = () => {
     round.current++;
     waiting.current = false;
-    window.speechSynthesis?.cancel();
+    hush();
     wait(false);
   };
 
@@ -129,7 +129,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       removeEventListener("pointerdown", touch);
       ear.current?.close();
       ear.current = null;
-      speechSynthesis?.cancel();
+      hush();
       void lock?.release();
     };
   }, [tries]);
@@ -191,7 +191,7 @@ export function HandsFree({ working, last, chat, onSay }: {
         <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
         <p role="status">{WORDS[phase]}</p>
         <div class="row">
-          {phase === "speaking" && <button class="plain" onClick={() => speechSynthesis.cancel()}>그만 읽기</button>}
+          {phase === "speaking" && <button class="plain" onClick={hush}>그만 읽기</button>}
           <button class="plain" onClick={leave}>닫기</button>
         </div>
       </div>
@@ -210,9 +210,10 @@ export function HandsFreeSetting() {
   const [on, setOn] = useState(handsFree.saved());
   const [list, setList] = useState(voices);
   const [mine, setMine] = useState(myVoice()?.voiceURI ?? "");
+  const [height, setHeight] = useState(pitch.mine());
   // 목소리 목록은 조금 늦게 오는 브라우저가 있다.
   useEffect(() => {
-    const load = () => { setList(voices()); setMine(myVoice()?.voiceURI ?? ""); };
+    const load = () => { setList(voices()); setMine(myVoice()?.voiceURI ?? ""); setHeight(pitch.mine()); };
     window.speechSynthesis?.addEventListener?.("voiceschanged", load);
     return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", load);
   }, []);
@@ -226,11 +227,17 @@ export function HandsFreeSetting() {
       <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
       {list.length > 0 && (
         <div class="head">
-          <label>목소리 <select value={mine} onChange={(e) => { saveVoice(e.currentTarget.value); setMine(e.currentTarget.value); void speak(SAMPLE); }}>
+          <label>목소리 <select value={mine} onChange={(e) => { saveVoice(e.currentTarget.value); setMine(e.currentTarget.value); setHeight(pitch.mine()); void speak(SAMPLE); }}>
             {list.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
           </select></label>
           <button class="plain" onClick={() => void speak(SAMPLE)}>들어 보기</button>
         </div>
+      )}
+      {list.length > 0 && (
+        <label class="height">낮게
+          <input type="range" min="0.4" max="1.4" step="0.05" value={height} aria-label="목소리 높이"
+            onChange={(e) => { pitch.save(e.currentTarget.valueAsNumber); setHeight(pitch.mine()); void speak(SAMPLE); }} />
+          높게</label>
       )}
     </section>
   );

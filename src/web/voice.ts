@@ -160,22 +160,50 @@ export const myVoice = () => {
 };
 export const saveVoice = (uri: string) => localStorage.setItem(VOICE_KEY, uri);
 
-/** 다 읽을 때까지 기다린다. 소리가 막힌 브라우저에서는 곧바로 끝난다. */
-export function speak(text: string): Promise<void> {
-  if (!text || !("speechSynthesis" in window)) return Promise.resolve();
+const PITCH_KEY = "madi-pitch";
+export const pitch = {
+  /** 차분한 남자 목소리는 120Hz쯤이다. 200Hz쯤인 여자 목소리는 그만큼 낮추고, 남자 목소리는 거의 그대로 둔다. */
+  mine: () => {
+    const voice = myVoice();
+    return Number(localStorage.getItem(PITCH_KEY)) || (voice && MALE.test(voice.name) ? 0.95 : 0.6);
+  },
+  save: (value: number) => localStorage.setItem(PITCH_KEY, String(value)),
+};
+
+/** 문장 사이에 쉬는 시간. 목소리마다 끝에 조금 쉬는 것과 합쳐 0.5초쯤 된다. */
+const BREATH_MS = 250;
+let speaking = 0;
+
+/** 읽던 것을 멈춘다. */
+export function hush() {
+  speaking++;
+  window.speechSynthesis?.cancel();
+}
+
+/** 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막힌 브라우저에서는 곧바로 끝난다. */
+export async function speak(text: string): Promise<void> {
+  if (!text || !("speechSynthesis" in window)) return;
+  hush();
+  const mine = speaking;
+  for (const [i, sentence] of text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).entries()) {
+    if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
+    if (mine !== speaking || !(await say(sentence))) return;
+  }
+}
+
+/** 소리를 내지 못했으면 false */
+function say(sentence: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const words = new SpeechSynthesisUtterance(text);
+    const words = new SpeechSynthesisUtterance(sentence);
     words.lang = "ko-KR";
     const voice = myVoice();
     if (voice) words.voice = voice;
-    // 차분한 집사처럼 낮은 소리로 서두르지 않고 읽는다.
-    words.pitch = voice && MALE.test(voice.name) ? 0.8 : 0.65;
-    words.rate = 1;
-    let blocked = setTimeout(end, 3_000);
-    function end() { clearTimeout(blocked); resolve(); }
-    words.onstart = () => { clearTimeout(blocked); blocked = setTimeout(end, 90_000); };
-    words.onend = words.onerror = end;
-    speechSynthesis.cancel();
+    words.pitch = pitch.mine();
+    const end = (heard: boolean) => { clearTimeout(limit); resolve(heard); };
+    let limit = setTimeout(end, 3_000, false);
+    words.onstart = () => { clearTimeout(limit); limit = setTimeout(end, 60_000, true); };
+    words.onend = () => end(true);
+    words.onerror = () => end(false);
     speechSynthesis.speak(words);
   });
 }
