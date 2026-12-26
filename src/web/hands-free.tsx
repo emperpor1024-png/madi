@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Message } from "../shared/types";
 import { isDone } from "../shared/voice";
 import { type Answering, api, ApiError } from "./api";
+import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
 import { canRecord, openEar, type Ear, hush, myVoice, pitch, prime, saveVoice, speak, spoken, voices } from "./voice";
@@ -105,6 +106,8 @@ export function HandsFree({ working, last, chat, onSay }: {
         });
         if (dead) return opened.close();
         ear.current = opened;
+        // 마이크가 켜져 있으면 누르지 않아도 소리를 낼 수 있는 브라우저가 있다.
+        butler.prime();
         wait(false);
         lock = await (navigator as { wakeLock?: { request(type: "screen"): Promise<typeof lock> } }).wakeLock?.request("screen").catch(() => undefined);
         if (dead) void lock?.release();
@@ -113,6 +116,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       }
     };
     void start();
+    butler.wake();
     timer = setInterval(() => {
       const mic = ear.current;
       if (!mic) return;
@@ -239,6 +243,29 @@ export function HandsFreeSetting() {
             onChange={(e) => { pitch.save(e.currentTarget.valueAsNumber); setHeight(pitch.mine()); void speak(SAMPLE); }} />
           높게</label>
       )}
+      <ButlerSetting />
     </section>
+  );
+}
+
+function ButlerSetting() {
+  const [state, setState] = useState(butler.now);
+  useEffect(() => butler.watch(setState), []);
+  return (
+    <>
+      <div class="head">
+        <h3>집사 목소리</h3>
+        <span class={state.t === "on" ? "on" : ""} role="status">
+          {state.t === "on" ? "켜짐" : state.t === "getting" ? `받는 중 ${Math.round(state.bytes / 1e6)}MB` : state.t === "starting" ? "켜는 중" : "꺼짐"}
+        </span>
+        {state.t === "on" && <button class="plain" onClick={() => { butler.prime(); void speak(SAMPLE); }}>들어 보기</button>}
+        <button class="plain" onClick={() => (state.t === "off" ? butler.turnOn() : void butler.turnOff())}>{state.t === "off" ? "받아서 켜기" : "끄고 지우기"}</button>
+      </div>
+      <p class="hint">
+        {state.t === "off" && state.why ? state.why : state.t === "on" ? `한마디를 만드는 데 ${(state.ms / 1000).toFixed(1)}초 걸립니다(${state.gpu ? "그래픽 칩" : "CPU"} 사용). 늦어지면 위에서 고른 목소리로 대답합니다.`
+          : "약 400MB를 이 기기에 한 번 받습니다. 와이파이에서 켜 주세요. 대답은 밖으로 보내지 않고 이 기기에서 소리로 만듭니다."}
+        {" "}<a href="https://huggingface.co/Supertone/supertonic-3" target="_blank" rel="noreferrer">Supertonic 3</a>
+      </p>
+    </>
   );
 }

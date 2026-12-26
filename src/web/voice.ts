@@ -1,3 +1,6 @@
+import { tongueOf } from "../shared/butler";
+import { butler } from "./butler";
+
 export const canRecord = !!navigator.mediaDevices?.getUserMedia && "MediaRecorder" in window;
 
 const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).catch((error: Error) => {
@@ -124,6 +127,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
 let primed = false;
 /** iPhone은 누른 순간에 한 번 소리를 내 봐야 그 뒤로 혼자 말할 수 있다. */
 export function prime() {
+  butler.prime();
   if (primed || !("speechSynthesis" in window)) return;
   primed = true;
   const hush = new SpeechSynthesisUtterance(" ");
@@ -178,18 +182,24 @@ let speaking = 0;
 /** 읽던 것을 멈춘다. */
 export function hush() {
   speaking++;
+  butler.stop();
   window.speechSynthesis?.cancel();
 }
 
 /** 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막힌 브라우저에서는 곧바로 끝난다. */
 export async function speak(text: string): Promise<void> {
-  if (!text || !("speechSynthesis" in window)) return;
+  if (!text) return;
   hush();
   const mine = speaking;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
+  const made = butler.make(sentences);
   for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
     if (mine !== speaking) return;
+    if (await butler.play(made[i], () => mine === speaking)) continue;
+    if (mine !== speaking || !("speechSynthesis" in window)) return;
+    // 늦거나 막혔으면 남은 문장은 기기 목소리로 읽는다. 문장마다 목소리가 오가지 않게 한다.
+    if (made.length) { butler.stop(); made.length = 0; }
     if (await say(sentence)) continue;
     // 한 문장이 막혔다고 뒤를 조용히 빠뜨리지 않는다. 남은 것을 한 번에 이어 읽어 본다.
     if (i && mine === speaking) {
@@ -204,10 +214,14 @@ export async function speak(text: string): Promise<void> {
 function say(sentence: string): Promise<boolean> {
   return new Promise((resolve) => {
     const words = new SpeechSynthesisUtterance(sentence);
-    words.lang = "ko-KR";
-    const voice = myVoice();
-    if (voice) words.voice = voice;
-    words.pitch = pitch.mine();
+    const tongue = tongueOf(sentence);
+    if (tongue === "en" || tongue === "ja") words.lang = tongue === "en" ? "en-GB" : "ja-JP";
+    else {
+      words.lang = "ko-KR";
+      const voice = myVoice();
+      if (voice) words.voice = voice;
+      words.pitch = pitch.mine();
+    }
     const end = (heard: boolean) => { clearTimeout(limit); resolve(heard); };
     let limit = setTimeout(end, 3_000, false);
     words.onstart = () => { clearTimeout(limit); limit = setTimeout(end, 60_000, true); };

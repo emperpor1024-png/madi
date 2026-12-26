@@ -1,0 +1,22 @@
+/** 집사 목소리에 붙이는 말의 표시 */
+export type Tongue = "ko" | "en" | "ja" | "na";
+
+/** 글자를 보고 어느 나라 말인지 고른다. 숫자뿐이면 한국어로 읽는다. */
+export const tongueOf = (text: string): Tongue =>
+  /[가-힣]/.test(text) ? "ko" : /[ぁ-ヿ]/.test(text) ? "ja" : /[a-z]/i.test(text) && !/[^\x00-\x7f‘-”–—…]/.test(text) ? "en" : /\p{L}/u.test(text) ? "na" : "ko";
+
+const SWAPS: [RegExp, string][] = [
+  [/[\u{1f000}-\u{1faff}\u2600-\u27bf\ufe0f\u200d]+/gu, ""],
+  [/[–‑—]/g, "-"], [/[“”]/g, '"'], [/[‘’´`]/g, "'"], [/[_[\]|/#→←¯]/g, " "], [/[♥☆♡©\\]/g, ""],
+  [/@/g, " at "], [/e\.g\.,/g, "for example, "], [/i\.e\.,/g, "that is, "],
+  [/ ([,.!?;:'])/g, "$1"], [/(["'])\1+/g, "$1"], [/\s+/g, " "],
+];
+
+/** 글을 모델이 아는 번호로 바꾼다. supertonic 1.3.1의 순서를 따른다. 모르는 글자는 뺀다. */
+export function idsOf(text: string, tongue: Tongue, letters: number[]): number[] {
+  let plain = text.normalize("NFKD");
+  for (const [from, to] of SWAPS) plain = plain.replace(from, to);
+  plain = plain.trim();
+  if (!/[.!?;:,'")\]}…。」』】〉》›»]$/.test(plain)) plain += ".";
+  return [...`<${tongue}>${plain}</${tongue}>`].map((c) => letters[c.codePointAt(0)!] ?? -1).filter((id) => id >= 0);
+}

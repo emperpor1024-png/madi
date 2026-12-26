@@ -12,6 +12,7 @@
   "dependencies": {
     "hono": "^5.0.6",
     "jose": "^6.3.1",
+    "onnxruntime-web": "^1.31.1",
     "preact": "^11.3.0",
     "zod": "^4.6.7"
   },
