@@ -41,7 +41,7 @@ export const webSearch = defineTool({
     return {
       outsideText: true,
       data: { results: results.map(({ title, url, content }) => ({ title, url, content: content.slice(0, 1500) })) },
-      summary: `"${query}" 검색 결과 ${results.length}건`,
+      summary: `검색 결과 ${results.length}건`,
       report: results.length
         ? `"${query}" 검색 결과입니다.\n\n${results.map((r) => `- **${r.title.replace(/[*\n]/g, " ")}**: ${r.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}`
         : `"${query}" 검색 결과가 없습니다.`,

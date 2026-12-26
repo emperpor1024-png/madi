@@ -290,6 +290,13 @@ test("메일이 나온 대화에서는 검색어를 보여 주고 승인을 받�
   const { message } = await h.json("POST", `/approvals/${approval.id}/approve`);
   expect(message.content).toContain("서울 주말 날씨");
   expect(message.meta).toMatchObject({ outside: true, tools: [{ sources: [{ url: "https://weather.example/seoul" }] }] });
+  // 실행 기록에는 무엇을 했는지만 남는다. 두 번 눌러도 결과는 한 번만 붙는다.
+  const { rows: runs } = await h.pool.query("select tool, input, output from runs order by started_at");
+  expect(runs.map((r) => [r.tool, r.input, r.output])).toEqual([
+    ["read_mail", {}, { summary: "메일 한 통을 읽었습니다." }], ["web_search", {}, { summary: "검색 결과 1건" }],
+  ]);
+  expect((await h.call("POST", `/approvals/${approval.id}/approve`)).status).toBe(409);
+  expect((await h.pool.query("select 1 from messages where content like '%서울 주말 날씨%'")).rowCount).toBe(1);
   // 검색 결과는 다음 차례에 AI가 읽을 수 있다.
   await h.say("정리해 줘", events[0].id);
   expect(h.state.llmRequests.at(-1)!.messages.some((m) => m.content?.includes("토요일 맑음"))).toBe(true);

@@ -58,7 +58,9 @@ export class Db {
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
-      throw new Error(`db ${method} ${path} ${response.status}: ${(await response.text()).slice(0, 300)}`);
+      // details에는 저장하려던 내용이 그대로 들어 있을 수 있어 로그에 넘기지 않는다.
+      const { code, message } = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
+      throw new Error(`db ${method} ${path} ${response.status}: ${code ?? ""} ${message?.slice(0, 200) ?? ""}`);
     }
     return response.json();
   }

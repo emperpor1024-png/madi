@@ -125,13 +125,14 @@ export class Gate {
   }
 
   private async read(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
+    const quiet = isPrivate(tool, ctx, false);
     const started_at = new Date().toISOString();
     const log = (outcome: object) => this.server.insert("runs", {
-      user_id: this.base.userId, tool: tool.name, input: args, ...link, started_at, finished_at: new Date().toISOString(), ...outcome,
+      user_id: this.base.userId, tool: tool.name, input: quiet ? {} : args, ...link, started_at, finished_at: new Date().toISOString(), ...outcome,
     }).catch((error) => console.error("run log", tool.name, error));
     try {
       const result = await tool.run(args, ctx);
-      await log({ status: "succeeded", output: logged(result) });
+      await log({ status: "succeeded", output: logged(result, quiet) });
       return result;
     } catch (error) {
       await log({ status: "failed", error: publicMessage(error) });
@@ -140,11 +141,12 @@ export class Gate {
   }
 
   private async execute(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
+    const quiet = isPrivate(tool, ctx, "approval_id" in link);
     // 바로 하는 읽기는 끝난 뒤 한 번만 적는다. 중간에 끊겨도 잃을 것이 없고, 외부 호출을 한 번 아낀다.
     if (tool.level === "read" && !("approval_id" in link)) return this.read(tool, args, ctx, link);
     const mine = { user_id: `eq.${this.base.userId}` };
     const run = await this.server.insert<{ id: string }>("runs", {
-      user_id: this.base.userId, tool: tool.name, input: args, ...link,
+      user_id: this.base.userId, tool: tool.name, input: quiet ? {} : args, ...link,
     });
     const finish = (patch: object) =>
       this.server.update("runs", { id: `eq.${run.id}`, ...mine }, { ...patch, finished_at: new Date().toISOString() });
@@ -156,7 +158,7 @@ export class Gate {
       throw error;
     }
     // 이미 실행됐으므로 기록에 실패해도 실패로 알리지 않는다. 그러면 사용자가 한 번 더 시킬 수 있다.
-    await finish({ status: "succeeded", output: logged(result) }).catch((error) => console.error("run log", run.id, error));
+    await finish({ status: "succeeded", output: logged(result, quiet) }).catch((error) => console.error("run log", run.id, error));
     return result;
   }
 }
@@ -166,8 +168,16 @@ function visible({ id, chat_id, tool, preview, status, error, expires_at }: Appr
   return { id, chat_id, tool, preview, status, error, expires_at };
 }
 
-function logged(result: ToolResult): { summary: string; data?: unknown; sources?: Source[] } {
-  if (result.personal) return { summary: result.summary };
+/**
+ * 인자와 결과에 사적인 내용이 있을 수 있는 읽기인지. 그런 실행은 무엇을 언제 했는지만 적는다.
+ * 쓰기는 다시 시도할 때 무엇을 이미 했는지 알려 줘야 하므로 인자를 남긴다.
+ */
+function isPrivate(tool: Tool, ctx: ToolContext, approved: boolean): boolean {
+  return tool.level === "read" && (!!tool.needs || ctx.sawPersonal || (approved && "afterPersonal" in tool));
+}
+
+function logged(result: ToolResult, quiet: boolean): { summary: string; data?: unknown; sources?: Source[] } {
+  if (quiet || result.personal) return { summary: result.summary };
   const small = JSON.stringify(result.data ?? null).length <= MAX_LOGGED;
   return { summary: result.summary, sources: result.sources, ...(small ? { data: result.data } : {}) };
 }
