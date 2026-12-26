@@ -192,6 +192,13 @@ app.post("/chat", async (c) => {
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
 });
 
+// 화면도 1분에 15번까지만 보내지만, 화면을 거치지 않은 요청도 여기서 막는다.
+app.use("/voice/*", async (c, next) => {
+  const { success } = await c.env.VOICE_LIMIT.limit({ key: c.get("session").userId });
+  if (!success) throw new UserError("음성을 너무 많이 썼습니다. 잠시 후 다시 해 주세요.", 429);
+  await next();
+});
+
 app.post("/voice", async (c) => c.json({ text: await transcribe(services(c).keys, c.req.raw) }));
 
 // 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.

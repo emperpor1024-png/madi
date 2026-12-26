@@ -576,6 +576,23 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   h.state.speech = "";
   expect((await hear("awake")).status).toBe(200);
   expect((await hear("other")).status).toBe(404);
+
+  // 잡음을 "자비스"로 적었으면 부른 것으로 보지 않는다.
+  h.state.speech = "자비스";
+  h.state.segments = [{ text: "자비스", no_speech_prob: 0.9, avg_logprob: -0.3 }];
+  expect((await hear("call")).text).toBe('{"text":"","called":false}');
+  h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -1.4 }];
+  expect((await hear("call")).text).toBe('{"text":"","called":false}');
+  h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -0.3 }, { text: " 뉴스", no_speech_prob: 0.1, avg_logprob: -0.3 }];
+  expect((await hear("call")).text).toBe('{"text":"뉴스","called":true}');
+
+  h.state.voiceBlocked = true;
+  h.state.heard = null;
+  for (const path of ["/voice", "/voice/call", "/voice/awake"]) {
+    expect((await h.call("POST", path, new Blob([new Uint8Array(10)]), { "content-type": "audio/mp4" })).status, path).toBe(429);
+  }
+  expect(h.state.heard).toBeNull();
+  h.state.voiceBlocked = false;
   h.cookies.clear();
   expect((await hear("call")).status).toBe(401);
 });
