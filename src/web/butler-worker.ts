@@ -1,6 +1,6 @@
 import * as ort from "onnxruntime-web/webgpu";
 import { idsOf, type Tongue } from "../shared/butler";
-import { soundOf, store, type File, type Source } from "../shared/butler-files";
+import { fileOf, load as read, remove, soundOf, store, type File, type Source } from "../shared/butler-files";
 
 /** 말 하나를 다듬는 횟수. 주인이 고른 샘플은 10번이다. 줄이면 빨라지고 거칠어진다. */
 const STEPS = 8;
@@ -45,13 +45,11 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
 async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
   const cache = await caches.open(name);
   // 확인값은 받을 때만 본다. 열 때마다 세면 그만큼 늦어지므로, 읽지 못하는 파일만 아래에서 지운다.
-  for (const source of Object.values(files)) {
-    if (!await cache.match(source.url)) await store(cache, source, (bytes) => tell({ t: "got", bytes }));
-  }
+  for (const source of Object.values(files)) await store(cache, source, (bytes) => tell({ t: "got", bytes }));
   // 판이 바뀌면 예전 것은 새것을 다 받은 뒤에 지운다.
-  for (const old of await cache.keys()) if (!Object.values(files).some(({ url }) => url === old.url)) await cache.delete(old);
+  for (const old of await cache.keys()) if (!Object.values(files).some(({ url }) => url === fileOf(old.url))) await cache.delete(old);
   tell({ t: "starting" });
-  const file = async (key: File) => (await cache.match(files[key].url))!;
+  const file = (key: File) => read(cache, files[key]);
   // iPhone이 오래됐거나 막혀 있으면 그래픽 칩 없이 돌린다. 느리면 켜지 않는다.
   let gpu = !!await (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu?.requestAdapter().catch(() => null);
   // 처음 한 번은 준비하느라 느리다. 두 번째에 걸린 시간이 실제로 기다릴 시간에 가깝다.
@@ -65,7 +63,7 @@ async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
     });
   } catch (e) {
     // 망가진 파일을 남겨 두면 다시 눌러도 계속 실패한다.
-    if (e instanceof Broken) await cache.delete(files[e.key].url);
+    if (e instanceof Broken) await remove(cache, files[e.key]);
     throw e;
   }
   const since = performance.now();
@@ -79,12 +77,12 @@ async function make({ id, text, tongue }: Extract<ToWorker, { t: "make" }>) {
   else tell({ t: "failed", id, why: "dropped" });
 }
 
-async function start(file: (key: File) => Promise<Response>, gpu: boolean) {
+async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu: boolean) {
   ort.env.logLevel = "error";
   ort.env.wasm.numThreads = 1;
   await Promise.all(sessions.splice(0).map((session) => session.release()));
-  const json = async <T,>(key: File) => await (await file(key)).json().catch((e) => { throw new Broken(key, e); }) as T;
-  ort.env.wasm.wasmBinary ??= await new Response((await file("wasm")).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer().catch((e) => { throw new Broken("wasm", e); });
+  const json = async <T,>(key: File) => await new Response(await file(key)).json().catch((e) => { throw new Broken(key, e); }) as T;
+  ort.env.wasm.wasmBinary ??= await new Response(new Blob([await file("wasm")]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer().catch((e) => { throw new Broken("wasm", e); });
   const config = await json<Config>("config");
   const letters = await json<number[]>("letters");
   const voice = await json<{ style_ttl: Table; style_dp: Table }>("voice");
@@ -93,7 +91,7 @@ async function start(file: (key: File) => Promise<Response>, gpu: boolean) {
   const styleDuration = table(voice.style_dp);
   // 여는 동안 원본이 겹쳐 메모리를 쓰지 않게 차례로 연다. 연 것은 넷 다 남는다.
   const open = async (key: File) => {
-    const bytes = new Uint8Array(await (await file(key)).arrayBuffer());
+    const bytes = await file(key);
     const session = await ort.InferenceSession.create(bytes, { executionProviders: gpu ? ["webgpu", "wasm"] : ["wasm"] })
       .catch((e) => { throw /protobuf|parse/i.test(String(e)) ? new Broken(key, e) : e; });
     sessions.push(session);

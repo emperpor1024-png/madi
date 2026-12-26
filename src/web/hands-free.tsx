@@ -276,7 +276,7 @@ function ButlerSetting() {
       <div class="head">
         <h3>집사 목소리</h3>
         <span class={state.t === "on" ? "on" : ""} role="status">
-          {state.t === "on" ? "켜짐" : state.t === "getting" ? `받는 중 ${Math.round(state.bytes / 1e6)}MB` : state.t === "starting" ? "켜는 중" : "꺼짐"}
+          {state.t === "on" ? "켜짐" : state.t === "getting" ? `받는 중 ${Math.round(state.bytes / 1e6)} / 약 400MB` : state.t === "starting" ? "켜는 중" : "꺼짐"}
         </span>
         {state.t === "on" && <button class="plain" onClick={() => { butler.prime(); void speak(SAMPLE); }}>들어 보기</button>}
         <button class="plain" onClick={() => (state.t === "off" ? butler.turnOn() : void butler.turnOff())}>{state.t === "off" ? "받아서 켜기" : "끄고 지우기"}</button>

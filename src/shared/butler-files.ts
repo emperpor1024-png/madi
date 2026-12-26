@@ -18,37 +18,114 @@ export const PARTS: Record<Part, Required<Source>> = {
   sound: from("onnx/vocoder.onnx", 101_424_195, "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"),
 };
 
-/** 받은 파일이 우리가 정한 것이 아니다. 무엇이 달랐는지 앞에 적는다. */
+/** 받은 파일이 우리가 정한 것이 아니거나 받지 못했다. 까닭을 앞에 적는다. */
 export class BadFile extends Error {
-  constructor(readonly why: "status" | "html" | "size" | "hash", { url }: Source, detail: unknown) {
+  constructor(readonly why: "network" | "status" | "html" | "size" | "hash", { url }: Source, detail: unknown) {
     super(`${why} ${url.split("/").pop()} ${detail}`);
   }
 }
 
-/** 받으면서 바로 크기와 SHA-256을 센다. 통째로 메모리에 올리지 않는다. 다르면 흐름이 끊겨 저장되지 않는다. */
-export async function store(cache: Pick<Cache, "put">, source: Source, got: (bytes: number) => void, get: typeof fetch = fetch): Promise<void> {
-  const response = await get(source.url);
-  // 206은 일부만 온 것이다. 와이파이 로그인 화면은 200으로 오기도 한다.
-  if (response.status !== 200 || !response.body) throw new BadFile("status", source, response.status);
-  if (response.headers.get("content-type")?.includes("text/html")) throw new BadFile("html", source, response.url);
-  const hash = sha256.create();
-  let bytes = 0;
-  let bad: BadFile | undefined;
-  const checked = response.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-    transform(chunk, out) {
-      bytes += chunk.length;
-      if (source.sha256) hash.update(chunk);
-      got(chunk.length);
-      out.enqueue(chunk);
-    },
-    flush() {
-      if (!source.sha256) return;
-      const sum = Array.from(hash.digest(), (b) => b.toString(16).padStart(2, "0")).join("");
-      // 정하는 것은 확인값이고, 크기는 왜 틀렸는지 알려 줄 뿐이다.
-      if (sum !== source.sha256) throw (bad = bytes === source.bytes ? new BadFile("hash", source, sum) : new BadFile("size", source, bytes));
-    },
-  }));
-  await cache.put(source.url, new Response(checked)).catch((e) => { throw bad ?? e; });
+/** 큰 파일은 연결이 느려지다 끊기기 쉽다. 이만큼씩 받아 저장하고, 끊기면 그 조각만 다시 받는다. */
+export const PIECE = 4 * 1024 * 1024;
+const AT_ONCE = 3;
+const TRIES = 6;
+/** 이만큼 한 바이트도 오지 않으면 끊긴 것으로 본다. */
+const STALLED_MS = 20_000;
+
+type Store = Pick<Cache, "match" | "put" | "delete">;
+interface Net { get?: typeof fetch; rest?(ms: number): Promise<unknown> }
+
+const pieceUrl = (source: Source, i: number) => `${source.url}?piece=${i}`;
+const count = (source: Source) => Math.ceil((source.bytes ?? 1) / PIECE);
+/** 저장한 이름이 어느 파일의 것인지 */
+export const fileOf = (kept: string) => kept.split("?piece=")[0]!;
+
+/** 끝까지 확인한 파일에만 이 표시를 남긴다. */
+export const isKept = async (cache: Pick<Cache, "match">, source: Source) => !!await cache.match(source.url);
+
+export async function remove(cache: Store, source: Source): Promise<void> {
+  await cache.delete(source.url);
+  for (let i = 0; i < count(source); i++) await cache.delete(pieceUrl(source, i));
+}
+
+async function fetchPiece(source: Source, i: number, get: typeof fetch): Promise<Uint8Array<ArrayBuffer>> {
+  const whole = count(source) === 1;
+  const from = i * PIECE;
+  const to = Math.min(from + PIECE, source.bytes ?? 0) - 1;
+  const stop = new AbortController();
+  let stalled = setTimeout(() => stop.abort(), STALLED_MS);
+  try {
+    const response = await get(source.url, { signal: stop.signal, ...(whole ? {} : { headers: { range: `bytes=${from}-${to}` } }) });
+    if (response.status !== (whole ? 200 : 206) || !response.body) throw new BadFile("status", source, response.status);
+    // 와이파이 로그인 화면은 200으로 오기도 한다.
+    if (response.headers.get("content-type")?.includes("text/html")) throw new BadFile("html", source, response.url);
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    const reader = response.body.getReader();
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      clearTimeout(stalled);
+      stalled = setTimeout(() => stop.abort(), STALLED_MS);
+      chunks.push(next.value);
+    }
+    const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+    if (source.bytes && bytes.length !== to - from + 1) throw new BadFile("size", source, `${bytes.length}/${to - from + 1}`);
+    return bytes;
+  } finally {
+    clearTimeout(stalled);
+  }
+}
+
+/** 빠진 조각만 받아 저장하고, 다 모이면 SHA-256을 확인한다. 다르면 모두 지운다. */
+export async function store(cache: Store, source: Source, got: (bytes: number) => void, { get = fetch, rest = (ms) => new Promise((done) => setTimeout(done, ms)) }: Net = {}): Promise<void> {
+  const pieces = count(source);
+  const size = (i: number) => Math.min(PIECE, (source.bytes ?? 0) - i * PIECE);
+  if (await isKept(cache, source)) return got(source.bytes ?? 0);
+  let next = 0;
+  let failed = false;
+  const work = async () => {
+    while (next < pieces && !failed) {
+      const i = next++;
+      if (!await cache.match(pieceUrl(source, i))) {
+        let bytes: Uint8Array<ArrayBuffer> | undefined;
+        for (let tried = 1; !bytes; tried++) {
+          bytes = await fetchPiece(source, i, get).catch(async (e) => {
+            // 정해진 답은 다시 물어도 같다. 끊기거나 서버가 바쁜 것만 다시 받는다.
+            const again = !(e instanceof BadFile) || e.why === "size" || (e.why === "status" && /(429|5\d\d)$/.test(e.message));
+            if (failed || !again || tried === TRIES) {
+              failed = true;
+              throw e instanceof BadFile ? e : new BadFile("network", source, `${i + 1}/${pieces} ${e}`);
+            }
+            await rest(1_000 * 2 ** (tried - 1));
+            return undefined;
+          });
+        }
+        await cache.put(pieceUrl(source, i), new Response(bytes)).catch((e) => { failed = true; throw e; });
+      }
+      got(size(i));
+    }
+  };
+  // 하나가 실패해도 받던 조각은 저장까지 마친 뒤에 끝낸다.
+  const ends = await Promise.allSettled(Array.from({ length: AT_ONCE }, work));
+  const bad = ends.find((end) => end.status === "rejected");
+  if (bad) throw bad.reason;
+  if (source.sha256) {
+    const hash = sha256.create();
+    for (let i = 0; i < pieces; i++) hash.update(new Uint8Array(await (await cache.match(pieceUrl(source, i)))!.arrayBuffer()));
+    const sum = Array.from(hash.digest(), (b) => b.toString(16).padStart(2, "0")).join("");
+    if (sum !== source.sha256) {
+      await remove(cache, source);
+      throw new BadFile("hash", source, sum);
+    }
+  }
+  await cache.put(source.url, new Response("ok"));
+}
+
+/** 저장한 조각을 이어 붙인다. 조각마다 바로 옮겨 담아 원본이 두 벌이 되지 않게 한다. */
+export async function load(cache: Pick<Cache, "match">, source: Source): Promise<Uint8Array<ArrayBuffer>> {
+  const piece = async (i: number) => new Uint8Array(await (await cache.match(pieceUrl(source, i)))!.arrayBuffer());
+  if (count(source) === 1) return piece(0);
+  const all = new Uint8Array(source.bytes!);
+  for (let i = 0; i < count(source); i++) all.set(await piece(i), i * PIECE);
+  return all;
 }
 
 /** 만든 소리가 쓸 만하면 필요한 만큼만 잘라 준다. */

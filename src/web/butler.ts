@@ -1,10 +1,10 @@
 import wasm from "virtual:ort-wasm";
 import { tongueOf } from "../shared/butler";
-import { PARTS, type File, type Source } from "../shared/butler-files";
+import { isKept, PARTS, type File, type Source } from "../shared/butler-files";
 import type { FromWorker, ToWorker } from "./butler-worker";
 
 const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...PARTS };
-const CACHE = "madi-butler-v1";
+const CACHE = "madi-butler-v2";
 const KEY = "madi-butler";
 /** 켜는 동안에만 남긴다. 다음에 열었을 때 남아 있으면 켜다가 앱이 꺼진 것이다. */
 const STARTING = "madi-butler-starting";
@@ -59,7 +59,12 @@ function hear(message: FromWorker) {
     waiting.delete(message.id);
   } else {
     console.error("butler", message.why);
-    shut(/^Error: (html|size|hash) /.test(message.why) ? "받은 파일이 올바르지 않아 저장하지 않았습니다. 다른 와이파이에서 다시 눌러 주세요." : "목소리를 켜지 못했습니다. 연결과 남은 저장 공간을 확인하고 다시 눌러 주세요.");
+    // 켜 둔 채로 두면 다음에 앱을 열 때 이동통신으로 말없이 다시 받기 시작한다.
+    if (!localStorage.getItem(HAD)) localStorage.removeItem(KEY);
+    shut(/Error: (html|size|hash) /.test(message.why) ? "받은 파일이 올바르지 않아 저장하지 않았습니다. 다른 와이파이에서 다시 눌러 주세요."
+      : /Quota/.test(message.why) ? "저장 공간이 모자라 멈췄습니다. 공간을 비우고 다시 눌러 주세요."
+      : /Error: (network|status) /.test(message.why) ? "연결이 끊겨 멈췄습니다. 받은 데까지는 남아 있으니 다시 누르면 이어서 받습니다."
+      : "목소리를 켜지 못했습니다. 연결과 남은 저장 공간을 확인하고 다시 눌러 주세요.");
   }
 }
 
@@ -88,7 +93,7 @@ export const butler = {
     }
     if (!localStorage.getItem(HAD)) return open();
     // 저장 공간이 모자라면 브라우저가 지우기도 한다. 이동통신으로 400MB를 말없이 다시 받지 않는다.
-    void caches.open(CACHE).then((cache) => cache.match(PARTS.vector.url)).then((kept) => {
+    void caches.open(CACHE).then((cache) => isKept(cache, PARTS.vector)).then((kept) => {
       if (worker || localStorage.getItem(KEY) !== "on") return;
       if (kept) return open();
       localStorage.removeItem(KEY);
@@ -100,6 +105,7 @@ export const butler = {
     localStorage.removeItem(STARTING);
     void navigator.storage?.persist?.();
     butler.prime();
+    void caches.delete("madi-butler-v1");
     open();
   },
   async turnOff() {
