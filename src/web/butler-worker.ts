@@ -3,8 +3,8 @@ import { idsOf, type Tongue } from "../shared/butler";
 
 /** 말 하나를 다듬는 횟수. 주인이 고른 샘플은 10번이다. 줄이면 빨라지고 거칠어진다. */
 const STEPS = 8;
-/** 샘플(0.95)보다 "아주아주 살짝만 빠르게" */
-const SPEED = 1;
+/** 주인이 들어 보고 고른 빠르기 */
+const SPEED = 1.07;
 
 export type ToWorker =
   | { t: "load"; urls: Record<File, string>; cache: string }

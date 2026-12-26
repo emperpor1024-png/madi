@@ -7,12 +7,14 @@ import { defineConfig, type Plugin } from "vite";
 /** Cloudflare는 25MiB가 넘는 파일을 받지 않는다. 집사 목소리를 돌리는 실행 파일(28MB)은 눌러 담고 기기에서 푼다. */
 function ortWasm(): Plugin {
   const name = "virtual:ort-wasm";
+  let building = false;
   return {
     name: "ort-wasm",
-    apply: "build",
+    configResolved(config) { building = config.command === "build"; },
     resolveId: (id) => (id === name ? `\0${name}` : undefined),
     load(id) {
       if (id !== `\0${name}`) return;
+      if (!building) return `export default "";`;
       const file = createRequire(import.meta.url).resolve("onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm");
       const ref = this.emitFile({ type: "asset", name: "ort.bin", source: gzipSync(readFileSync(file), { level: 9 }) });
       return `export default import.meta.ROLLUP_FILE_URL_${ref};`;

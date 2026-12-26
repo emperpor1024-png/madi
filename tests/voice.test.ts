@@ -1,0 +1,47 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+/** 줄에 선 말을 시험이 정한 때에 읽기 시작하는 브라우저 */
+class Words { onstart?: () => void; onend?: () => void; onerror?: () => void; constructor(public text: string) {} }
+let line: Words[] = [];
+let read: string[] = [];
+let starts = true;
+const start = (words: Words) => { if (!line.includes(words)) return; read.push(words.text); words.onstart?.(); setTimeout(() => words.onend?.(), 500); };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  [line, read, starts] = [[], [], true];
+  const speechSynthesis = { getVoices: () => [], cancel: () => { line = []; }, speak: (words: Words) => { line.push(words); if (starts) setTimeout(start, 10, words); else setTimeout(start, 5_000, words); } };
+  vi.stubGlobal("window", { speechSynthesis });
+  vi.stubGlobal("speechSynthesis", speechSynthesis);
+  vi.stubGlobal("SpeechSynthesisUtterance", Words);
+  vi.stubGlobal("localStorage", { getItem: () => null, removeItem() {} });
+  vi.stubGlobal("location", { href: "https://madi.test/" });
+  vi.stubGlobal("addEventListener", () => undefined);
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+const load = () => import("../src/web/voice");
+
+test("3초 안에 시작하지 못한 말은 줄에서 빼서, 뒤늦게 소리가 나지 않는다", async () => {
+  const { speak } = await load();
+  starts = false;
+  const first = speak("늦은 말입니다.");
+  await vi.advanceTimersByTimeAsync(3_000);
+  await first;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(read).toEqual([]);
+  starts = true;
+  const second = speak("다음 말입니다.");
+  await vi.advanceTimersByTimeAsync(10_000);
+  await second;
+  expect(read).toEqual(["다음 말입니다."]);
+});
+
+test("읽는 도중에 멈추면 남은 문장을 읽지 않는다", async () => {
+  const { speak, hush } = await load();
+  const whole = speak("하나입니다. 둘입니다. 셋입니다.");
+  await vi.advanceTimersByTimeAsync(100);
+  hush();
+  await vi.advanceTimersByTimeAsync(5_000);
+  await whole;
+  expect(read).toEqual(["하나입니다."]);
+});

@@ -30,7 +30,10 @@ const SHORT_PAUSE_MS = 400;
 /** 시키는 말은 생각하며 잠깐 멈추기도 하니 조금 더 기다린다. */
 const TALK_PAUSE_MS = 650;
 const MIN_SPEECH_MS = 250;
+/** 부르지 않았는데 이만큼 쉬지 않고 이어지는 소리는 텔레비전 같은 것이라 버린다. */
 const MAX_SPEECH_MS = 20_000;
+/** 부른 뒤에 시키는 말은 길어도 듣고, 여기까지 오면 버리지 않고 넘긴다. */
+const MAX_TALK_MS = 60_000;
 /** 텔레비전처럼 계속 말소리가 나도 무료 한도(1분 20번)를 넘지 않게 한다. */
 const MAX_PER_MINUTE = 15;
 
@@ -49,7 +52,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   const { context, level: measure } = meterOf(stream);
   let open = false;
   let closed = false;
-  let pause = SHORT_PAUSE_MS;
+  let talking = false;
   let quiet = 0.02;
   let sent: number[] = [];
   let recorder: MediaRecorder | null = null;
@@ -87,15 +90,14 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
       last = now;
       if (now - first > MIN_SPEECH_MS) on.onSpeech();
     }
-    if (first && now - last > pause) {
+    if (first && now - last > (talking ? TALK_PAUSE_MS : SHORT_PAUSE_MS)) {
       sent = sent.filter((t) => t > now - 60_000);
       const use = last - first >= MIN_SPEECH_MS && sent.length < MAX_PER_MINUTE;
       if (use) sent.push(now);
       cut(use);
       begin();
-    } else if (first ? now - first > MAX_SPEECH_MS : now - since > FRESH_MS) {
-      // 쉬지 않고 이어지는 소리는 마디에게 하는 말이 아니다.
-      cut(false);
+    } else if (first ? now - first > (talking ? MAX_TALK_MS : MAX_SPEECH_MS) : now - since > FRESH_MS) {
+      cut(talking && first > 0);
       begin();
     }
   }, 50);
@@ -111,7 +113,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   stream.getTracks().forEach((t) => { t.onended = () => { close(); on.onEnd(); }; });
   return {
     open(value, patient = false) {
-      pause = patient ? TALK_PAUSE_MS : SHORT_PAUSE_MS;
+      talking = patient;
       if (open === value || closed) return;
       open = value;
       stream.getTracks().forEach((t) => { t.enabled = value; });
@@ -203,7 +205,6 @@ export async function speak(text: string): Promise<void> {
     if (await say(sentence)) continue;
     // 한 문장이 막혔다고 뒤를 조용히 빠뜨리지 않는다. 남은 것을 한 번에 이어 읽어 본다.
     if (i && mine === speaking) {
-      speechSynthesis.cancel();
       await say(sentences.slice(i).join(" "));
     }
     return;
@@ -223,7 +224,8 @@ function say(sentence: string): Promise<boolean> {
       words.pitch = pitch.mine();
     }
     const end = (heard: boolean) => { clearTimeout(limit); resolve(heard); };
-    let limit = setTimeout(end, 3_000, false);
+    // 포기한 말이 뒤늦게 소리 나지 않게 줄에서도 뺀다.
+    let limit = setTimeout(() => { speechSynthesis.cancel(); end(false); }, 3_000);
     words.onstart = () => { clearTimeout(limit); limit = setTimeout(end, 60_000, true); };
     words.onend = () => end(true);
     words.onerror = () => end(false);
