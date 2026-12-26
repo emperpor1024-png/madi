@@ -47,8 +47,8 @@ async function showAlerts() {
   });
   let count = 0;
   try {
-    // 오래된 것부터 다섯 개씩 온다. 띄운 뒤에야 띄웠다고 알리므로, 도중에 꺼지면 다음 신호 때 다시 온다. 번호가 같으면 겹쳐 뜨지 않는다.
-    for (let round = 0; round < 4; round++) {
+    // 오래된 것부터 다섯 개씩 빌 때까지 받는다. 띄운 뒤에야 띄웠다고 알리므로, 도중에 꺼지면 다음 신호 때 다시 온다. 번호가 같으면 겹쳐 뜨지 않는다.
+    for (let round = 0; round < 20; round++) {
       const alerts = await post("waiting").then((response) => (response.ok ? response.json() : []));
       if (!alerts.length) break;
       for (const { id, title, body, chat_id } of alerts) {

@@ -85,6 +85,9 @@ export class Push {
   }
 
   async shown(endpoint: string, id: number): Promise<void> {
+    // 없는 번호로 앞으로 올 알림까지 건너뛰지 못하게 한다.
+    const [alert] = await this.server.select("alerts", { select: "id", id: `eq.${id}`, user_id: `eq.${this.userId}` });
+    if (!alert) throw new UserError("없는 알림입니다.", 404);
     await this.server.update("push_subscriptions",
       { endpoint: `eq.${endpoint}`, user_id: `eq.${this.userId}`, last_alert: `lt.${id}` }, { last_alert: id });
   }

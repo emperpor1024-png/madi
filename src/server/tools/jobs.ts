@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Job } from "../../shared/types";
 import { githubGet } from "../connections/github";
 import { defineTool, type ToolContext } from "../engine/tool";
-import { aiRunsPerDay, MAX_AI_RUNS, nextRun, scheduleText } from "../jobs/schedule";
+import { aiRunsPerDay, MAX_AI_RUNS, nextRun, scheduleText, SEOUL_MS } from "../jobs/schedule";
 import { UserError } from "../lib/errors";
 import { fullName } from "./github";
 import { gmail } from "./mail";
@@ -20,21 +20,38 @@ const input = z.object({
   title: z.string().trim().min(1).max(60).describe("짧은 이름"),
   detail: z.string().trim().min(1).max(2000)
     .describe("remind 알릴 말. brief와 watch 할 일을 자세히. mail Gmail 검색식(예: from:kim, 전체면 in:inbox). github 저장소 이름"),
-  at_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("서울 시각 HH:MM. remind와 brief는 꼭 넣는다"),
-  weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]).describe("0 일요일 ~ 6 토요일. 비우면 매일"),
-  run_date: z.iso.date().optional().describe("한 번만 할 때의 날짜 YYYY-MM-DD"),
-  every_minutes: z.number().int().min(10).max(10080).optional().describe("간격(분). watch는 180부터, mail과 github는 10부터"),
+  repeat: z.enum(["once", "daily", "weekly", "interval"])
+    .describe("once 한 번만('5분 뒤에', '내일 3시에'), daily 매일, weekly 정한 요일마다, interval 일정한 간격으로 확인. 되풀이하라는 말이 없으면 remind와 brief는 once"),
+  after_minutes: z.number().int().min(1).max(1440).optional().describe("once에서 '몇 분 뒤', '몇 시간 뒤'라고 했을 때. 이때 at_time은 넣지 않는다"),
+  at_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("서울 시각 HH:MM"),
+  run_date: z.iso.date().optional().describe("once의 날짜 YYYY-MM-DD. 비우면 그 시각이 처음 오는 날"),
+  weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]).describe("weekly에서만. 0 일요일 ~ 6 토요일"),
+  every_minutes: z.number().int().min(10).max(10080).optional().describe("interval에서만. watch는 180부터, mail과 github는 10부터. 말이 없으면 비운다"),
 });
 
-function build(args: z.output<typeof input>) {
-  const polling = args.kind === "mail" || args.kind === "github";
-  if (!args.at_time && (args.run_date || args.weekdays.length || args.kind === "remind" || args.kind === "brief")) throw new UserError("몇 시에 할지 정해야 합니다.");
-  const every_minutes = args.at_time ? null : args.every_minutes ?? (polling ? 15 : 720);
-  if (args.kind === "watch" && every_minutes && every_minutes < MIN_WATCH_MINUTES) throw new UserError("AI로 확인하는 일은 3시간보다 자주 할 수 없습니다. 새 메일이나 GitHub 변동은 10분마다 볼 수 있습니다.");
-  const job = { kind: args.kind, title: args.title, detail: args.detail, every_minutes, at_time: args.at_time ?? null, weekdays: args.weekdays, run_date: args.run_date ?? null };
-  // 간격으로 도는 일은 만들자마자 한 번 돌아 기준을 잡는다.
-  const next = every_minutes ? Date.now() : nextRun(job, Date.now());
+const POLLING = { mail: 15, github: 15, watch: 720 };
+
+function build({ kind, title, detail, ...when }: z.output<typeof input>) {
+  const base = { kind, title, detail, every_minutes: null, at_time: when.at_time ?? null, weekdays: [] as number[], run_date: null as string | null };
+  const now = Date.now();
+  if (when.repeat === "interval") {
+    if (kind === "remind" || kind === "brief") throw new UserError("몇 시에 할지 정해야 합니다.");
+    const every_minutes = when.every_minutes ?? POLLING[kind];
+    if (kind === "watch" && every_minutes < MIN_WATCH_MINUTES) throw new UserError("AI로 확인하는 일은 3시간보다 자주 할 수 없습니다. 새 메일이나 GitHub 변동은 10분마다 볼 수 있습니다.");
+    // 간격으로 도는 일은 만들자마자 한 번 돌아 기준을 잡는다.
+    return { ...base, at_time: null, every_minutes, next_run_at: new Date(now).toISOString() };
+  }
+  if (when.repeat === "once" && when.after_minutes) {
+    const at = new Date(now + when.after_minutes * 60_000);
+    const seoul = new Date(at.getTime() + SEOUL_MS).toISOString();
+    return { ...base, at_time: seoul.slice(11, 16), run_date: seoul.slice(0, 10), next_run_at: at.toISOString() };
+  }
+  if (!when.at_time) throw new UserError("몇 시에 할지 정해야 합니다.");
+  if (when.repeat === "weekly" && !when.weekdays.length) throw new UserError("무슨 요일에 할지 정해야 합니다.");
+  const job = { ...base, weekdays: when.repeat === "weekly" ? when.weekdays : [], run_date: when.repeat === "once" ? when.run_date ?? null : null };
+  const next = nextRun(job, now);
   if (!next) throw new UserError("이미 지난 때입니다.");
+  if (when.repeat === "once") job.run_date = new Date(next + SEOUL_MS).toISOString().slice(0, 10);
   return { ...job, next_run_at: new Date(next).toISOString() };
 }
 

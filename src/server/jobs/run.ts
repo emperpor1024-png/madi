@@ -81,7 +81,10 @@ export async function tick(env: Env, now = Date.now()): Promise<void> {
   const summary = sent?.reached ? "알림을 보냈습니다."
     : sent?.devices === 0 ? "대화에 남겼습니다. 알림을 켠 기기가 없습니다."
     : "대화에 남겼지만 알림은 보내지 못했습니다.";
-  await server.update("runs", { id: `eq.${done.run}`, user_id: `eq.${job.user_id}` },
+  // 같은 때 시작한 다른 작업의 기록에 적지 않도록, 이 작업의 대화에 남은 것만 고른다.
+  const [saved] = await server.select<Row>("jobs", { ...mine(job), select: "chat_id" }).catch(() => []);
+  if (!saved?.chat_id) return;
+  await server.update("runs", { user_id: `eq.${job.user_id}`, chat_id: `eq.${saved.chat_id}`, tool: `eq.job_${job.kind}`, started_at: `eq.${started}` },
     { output: { summary } }).catch((error) => console.error("run log", error));
 }
 

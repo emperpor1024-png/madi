@@ -1,7 +1,7 @@
 import type { Job } from "../../shared/types";
 
 const DAY_MS = 86_400_000;
-const SEOUL_MS = 9 * 3_600_000;
+export const SEOUL_MS = 9 * 3_600_000;
 
 type Schedule = Pick<Job, "every_minutes" | "at_time" | "weekdays" | "run_date">;
 
