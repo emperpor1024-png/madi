@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CALENDAR, CALENDAR_WRITE, googleBatch, googleGet, googleWrite } from "../connections/google";
-import { defineTool, type ToolContext, type ToolResult } from "../engine/tool";
+import { defineTool, sameAccount, type ToolContext, type ToolResult } from "../engine/tool";
 import { UserError } from "../lib/errors";
 
 const ZONE = "Asia/Seoul";
@@ -188,10 +188,12 @@ export const addEvent = defineTool({
         { label: "캘린더", value: account },
       ],
       confirm: "추가하기",
+      pinned: account,
     };
   },
   async run({ title, start, end, location, description }, ctx) {
-    const { token } = await writable(ctx);
+    const { token, account } = await writable(ctx);
+    sameAccount(account, ctx);
     const event = await googleWrite<Event>(token, "POST", `${eventPath("primary")}?sendUpdates=none`, {
       id: eventId(ctx), summary: title, location, description, ...span(start, end),
     });

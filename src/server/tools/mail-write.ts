@@ -1,15 +1,17 @@
 import { z } from "zod";
 import { GMAIL_WRITE, googleBatch, googleGet, googleWrite } from "../connections/google";
-import { defineTool, type ToolContext, type ToolResult } from "../engine/tool";
+import { defineTool, sameAccount, type ToolContext, type ToolResult } from "../engine/tool";
 import { UserError } from "../lib/errors";
 import { gmail, header, link, type Mail } from "./mail";
 
 const MARK = "X-Madi-Id";
 const USER = "/gmail/v1/users/me";
 
-const address = z.email().max(254);
+/** 내 주소를 프롬프트에 넣으면 다른 AI로 넘어간 대화에도 실린다. 대신 "me"를 받아 서버가 바꾼다. */
+const ME = "me";
+const address = z.string().max(254).refine((a) => a === ME || z.email().safeParse(a).success, "메일 주소가 아닙니다.");
 const fields = {
-  to: z.array(address).max(10).describe("메일 주소. 이름은 빼고 주소만"),
+  to: z.array(address).max(10).describe("메일 주소. 이름은 빼고 주소만. 사용자 자신에게 보낼 때는 me"),
   cc: z.array(address).max(10).default([]),
   subject: z.string().trim().max(300).regex(/^[^\r\n]*$/).default("").describe("답장이면 비운다"),
   body: z.string().trim().min(1).max(10_000).describe("보낼 글 그대로. 꾸밈 없는 평문"),
@@ -83,7 +85,10 @@ async function writable(ctx: ToolContext) {
 
 /** 답장이면 원래 메일에서 제목과 이어 줄 정보를 가져온다. 받은 메일은 바뀌지 않으므로 카드와 실제 발송이 같다. */
 async function prepare(args: { to: string[]; cc: string[]; subject: string; body: string; reply_to_id?: string }, ctx: ToolContext): Promise<Letter> {
-  const { reply_to_id, ...rest } = args;
+  const { reply_to_id, ...letter } = args;
+  const { account } = await ctx.access("google");
+  const real = (list: string[]) => list.map((a) => (a === ME ? account : a));
+  const rest = { ...letter, to: real(letter.to), cc: real(letter.cc) };
   if (!reply_to_id) {
     if (!rest.subject) throw new UserError("메일 제목이 비어 있습니다.");
     return rest;
@@ -143,10 +148,12 @@ export const sendMail = defineTool({
         { label: "내용", value: letter.body },
       ],
       confirm: "보내기",
+      pinned: account,
     };
   },
   async run(args, ctx) {
-    const { token } = await writable(ctx);
+    const { token, account } = await writable(ctx);
+    sameAccount(account, ctx);
     const letter = await prepare(args, ctx);
     const { id } = await googleWrite<{ id: string }>(token, "POST", `${USER}/messages/send`, outgoing(letter, ctx.approvalId));
     return sent(id, letter.to);
@@ -154,9 +161,10 @@ export const sendMail = defineTool({
   /** 받는 사람과 제목이 같다고 같은 메일은 아니다. 보낼 때 넣은 번호가 정확히 맞는 것만 찾는다. */
   async verify({ to }, ctx) {
     const token = await gmail(ctx);
+    const names = to.map((a) => (a === ME ? ctx.pinned! : a));
     const { messages = [] } = await googleGet<{ messages?: { id: string }[] }>(token, `${USER}/messages?${new URLSearchParams({ q: "in:sent newer_than:2d", maxResults: "20" })}`);
     const mails = await googleBatch<Mail>(token, "gmail/v1", messages.map((m) => `${USER}/messages/${m.id}?format=metadata&metadataHeaders=${MARK}`));
     const found = mails.find((m) => m && header(m, MARK.toLowerCase()) === ctx.approvalId);
-    return found ? sent(found.id, to) : null;
+    return found ? sent(found.id, names) : null;
   },
 });

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Preview, ConnectionId, ProviderId, Source } from "../../shared/types";
 import type { Access } from "../connections/store";
 import type { Db } from "../lib/db";
+import { UserError } from "../lib/errors";
 
 export interface ToolContext {
   userId: string;
@@ -65,6 +66,11 @@ export type Tool<S extends z.ZodType = z.ZodType> = Base<S> &
       verify?(args: z.output<S>, ctx: ToolContext): Promise<ToolResult | null>;
     }
   );
+
+/** 카드를 만든 뒤 다른 계정으로 다시 연결했으면 카드에 적힌 계정과 달라지므로 멈춘다. */
+export function sameAccount(account: string, ctx: ToolContext): void {
+  if (account !== ctx.pinned) throw new UserError("카드를 만든 뒤에 연결한 계정이 바뀌어 실행하지 않았습니다. 다시 부탁해 주세요.");
+}
 
 export function defineTool<S extends z.ZodType>(tool: Tool<S>): Tool {
   return tool as unknown as Tool;

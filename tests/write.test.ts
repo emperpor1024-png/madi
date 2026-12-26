@@ -111,6 +111,20 @@ test("보내다 서버가 멈췄으면 나중에 번호로 찾아 마감한다",
   expect(h.services.sent).toHaveLength(1);
 });
 
+test("나에게 보내 달라고 하면 연결한 주소로 바꿔 보여 주고, 계정이 바뀌면 보내지 않는다", async () => {
+  const { approval } = await ask("send_mail", { ...LETTER, to: ["me"] });
+  expect(field(approval, "받는 사람")).toBe("me@gmail.com");
+  expect((await approve(approval)).message.content).toBe("me@gmail.com에게 메일을 보냈습니다.");
+  expect(raw(h.services.sent[0]!)).toContain("To: me@gmail.com\r\n");
+  expect(JSON.stringify(h.state.llmRequests.at(-1))).not.toContain("me@gmail.com");
+
+  const cards = [(await ask("send_mail", LETTER)).approval, (await ask("add_event", { title: "x", start: "2027-01-01", end: "2027-01-01" })).approval];
+  await h.pool.query("update connections set account = 'other@gmail.com' where provider = 'google'");
+  for (const card of cards) expect((await approve(card)).approval).toMatchObject({ status: "failed", error: expect.stringContaining("계정이 바뀌어") });
+  await h.pool.query("update connections set account = 'me@gmail.com' where provider = 'google'");
+  expect(h.services.sent).toHaveLength(1);
+});
+
 test("초안은 바로 저장하고 보내지 않는다", async () => {
   const { approval, result } = await ask("save_draft", { subject: "초안", body: "나중에" });
   expect(approval).toBeUndefined();
