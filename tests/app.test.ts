@@ -324,7 +324,9 @@ test("AI가 실패하면 이유를 남기고, 다시 시도하면 같은 말을 
   expect((await h.call("POST", "/chat", { chatId: events[0].id })).status).toBe(409);
   expect(retry.text).toContain("안녕하세요");
   const sent = h.state.llmRequests.at(-1)!.messages.filter((m) => m.role !== "system");
-  expect(sent).toEqual([{ role: "user", content: "안녕" }]);
+  expect(sent).toEqual([{ role: "user", content: expect.stringMatching(/^안녕\n\n\[지금은 서울 시각 \d{4}년 .*\]$/) }]);
+  // 시각이 앞부분에 있으면 AI 쪽 캐시가 맞지 않는다.
+  expect(h.state.llmRequests.at(-1)!.messages[0]!.content).not.toMatch(/\d{4}년/);
 });
 
 test("같은 대화에 동시에 온 요청은 하나만 처리한다", async () => {

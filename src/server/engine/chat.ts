@@ -8,7 +8,7 @@ import { recall } from "../memory/store";
 import { specsFor, TOOLS } from "../tools";
 import type { Gate } from "./gate";
 import { runTurn } from "./loop";
-import { systemPrompt } from "./prompt";
+import { systemPrompt, withClock } from "./prompt";
 import { LostTurn, type TurnLease } from "./turn";
 
 const HISTORY_MESSAGES = 20;
@@ -65,7 +65,7 @@ export async function answer(
     taint.personal = recent.some((m) => m.meta.personal);
     const history: LlmMessage[] = recent
       .filter((m) => !m.meta.error && m.content)
-      .map((m) => ({ role: m.role, content: m.content.slice(0, HISTORY_CHARS) }));
+      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS)) : m.content.slice(0, HISTORY_CHARS) }));
 
     let policy = DEFAULT_SETTINGS.switch_ai;
     const llm = createLlm(targets, {
