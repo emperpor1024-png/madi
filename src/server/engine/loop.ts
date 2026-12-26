@@ -9,6 +9,11 @@ const MAX_STEPS = 5;
 const MAX_TOOL_CALLS = 7;
 const MAX_RESULT_CHARS = 12_000;
 
+const UNSEEN = "사용자는 이 결과를 볼 수 없다. 물어본 내용을 답에 직접 적는다.";
+/** 결과를 적지 않고 "표시했습니다"처럼 보여 준 척하는 짧은 답 */
+const EMPTY_CLAIM = /^알겠습니다|(표시|제공|정리|나열|전달|안내|공유)(했|해 드렸|하였|드렸)|(보여|알려) ?드렸/;
+const EMPTY_CLAIM_CHARS = 60;
+
 interface Turn {
   llm: Llm;
   gate: Gate;
@@ -37,6 +42,8 @@ export async function runTurn(turn: Turn): Promise<string> {
   const { traces, approvals, taint } = turn;
   let calls = 0;
   let nudged = false;
+  /** 이번 차례에 읽어 온 것이 있는지 */
+  let read = false;
 
   for (let step = 0; ; step++) {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
@@ -48,7 +55,13 @@ export async function runTurn(turn: Turn): Promise<string> {
         messages.push(reply, { role: "user", content: "[앱의 알림] 도구를 부르지 않아 승인 카드가 없다. 부탁받은 일에 맞는 도구를 지금 부르거나, 도구가 필요 없으면 카드 이야기 없이 답한다." });
         continue;
       }
-      return reply.content?.trim() || "답을 만들지 못했습니다. 다시 말씀해 주세요.";
+      const text = reply.content?.trim() ?? "";
+      if (!nudged && read && text.length < EMPTY_CLAIM_CHARS && EMPTY_CLAIM.test(text)) {
+        nudged = true;
+        messages.push(reply, { role: "user", content: `[앱의 알림] ${UNSEEN} 위 도구 결과로 다시 답한다.` });
+        continue;
+      }
+      return text || "답을 만들지 못했습니다. 다시 말씀해 주세요.";
     }
     messages.push(reply);
 
@@ -77,7 +90,8 @@ export async function runTurn(turn: Turn): Promise<string> {
         taint.outside ||= outcome.result.outsideText;
         taint.personal ||= outcome.result.personal ?? false;
         traces.push({ tool: call.function.name, label, ok: true, sources: outcome.result.sources });
-        respond(outcome.result.data);
+        if (tool?.level === "read") read = true;
+        respond(tool?.level === "read" ? { note: UNSEEN, ...(outcome.result.data as object) } : outcome.result.data);
       } else if (outcome.kind === "approval") {
         approvals.push(outcome.approval.id);
         turn.onApproval(outcome.approval);

@@ -377,6 +377,19 @@ test("다른 AI로 넘길 수 없는 대화가 분당 한도에 걸리면 알려
   expect(h.state.llmRequests).toHaveLength(1);
 });
 
+test("읽어 온 것을 답에 적지 않고 보여 준 척하면 한 번 바로잡는다", async () => {
+  await h.call("PUT", "/connections/github", { token: "github_pat_good" });
+  for (const empty of ["알겠습니다.", "최근 커밋을 표시했습니다.", "이미 최신 커밋 정보를 제공했습니다."]) {
+    script({ calls: [["github_list", { repo: "me/app", kind: "commits" }]] }, { content: empty }, { content: "- abcdef1 고침" });
+    expect((await h.say("최근 커밋 보여 줘")).at(-1).message.content).toBe("- abcdef1 고침");
+  }
+  // 짧아도 내용이 있는 답은 그대로 둔다.
+  h.state.llmRequests = [];
+  script({ calls: [["github_list", { repo: "me/app", kind: "commits" }]] }, { content: "커밋은 하나입니다." });
+  await h.say("커밋 몇 개야?");
+  expect(h.state.llmRequests).toHaveLength(2);
+});
+
 test("끝난 승인에는 실행할 인자가 남지 않는다", async () => {
   await connectGoogle();
   const ask = async () => {
