@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { ConnectionState, ProviderState, Settings } from "../shared/types";
 import { api } from "./api";
+import { HandsFreeSetting } from "./hands-free";
 import { Devices } from "./passkey-settings";
 import { Notifications } from "./push";
 import { messageOf, Page, useAction, useLoad } from "./ui";
@@ -29,6 +30,8 @@ export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
       <p class="hint">메일을 보내거나 일정과 GitHub에 쓰는 일은 카드에서 승인한 것만 합니다. 읽은 내용은 답을 만들 때 고른 AI로 보냅니다. Gemini 무료 키로 보낸 내용은 구글이 제품 개선에 쓰고 사람이 볼 수도 있습니다.</p>
       <h2>알림</h2>
       <Notifications />
+      <h2>음성</h2>
+      <HandsFreeSetting />
       <h2>AI 키</h2>
       {section("llm")}
       {(data?.filter((p) => p.kind === "llm" && p.saved).length ?? 0) > 1 && <SwitchAi />}

@@ -43,6 +43,7 @@ export const api = {
   logout: () => json("POST", "/logout"),
   logoutOthers: () => json("POST", "/logout/others"),
   voice: (audio: Blob) => json<{ text: string }>("POST", "/voice", audio),
+  hear: (audio: Blob, awake: boolean) => json<{ text: string; called: boolean }>("POST", `/voice/${awake ? "awake" : "call"}`, audio),
   chats: () => json<Chat[]>("GET", "/chats"),
   chat: (id: string) => json<{ working: boolean; messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
   notes: () => json<Note[]>("GET", "/notes"),

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Approval, ChatEvent, Message } from "../shared/types";
 import { api } from "./api";
 import { ApprovalCard } from "./approval";
+import { HandsFree, handsFree } from "./hands-free";
 import { Markdown } from "./markdown";
 import { Icon, messageOf } from "./ui";
 import { canRecord, record, type Recording } from "./voice";
@@ -21,6 +22,9 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
   /** 이 화면과 연결이 끊겼지만 서버가 아직 처리하고 있는지 */
   const [away, setAway] = useState(false);
   const [error, setError] = useState("");
+  // 주소로 켠 것은 이 화면을 떠나면 꺼진다. 남이 만든 링크가 늘 듣게 만들지는 못한다.
+  const [hands, setHands] = useState(handsFree.saved() || (listen && canRecord));
+  const [visible, setVisible] = useState(document.visibilityState === "visible");
   // 새 대화가 만들어지면 주소가 바뀐다. 그때 이미 화면에 있는 내용을 다시 불러오지 않는다.
   const shown = useRef<string | undefined>(undefined);
   const end = useRef<HTMLDivElement>(null);
@@ -68,6 +72,14 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
   }, [working]);
+
+  // 화면이 가려지면 마이크를 놓는다.
+  useEffect(() => {
+    const change = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
+  useEffect(() => { if (listen && canRecord) setHands(true); }, [listen]);
 
   useLayoutEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, approvals, working]);
 
@@ -173,7 +185,14 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
         {error && <p class="error" role="alert">{error}</p>}
         <div ref={end} class="end" />
       </main>
-      <Composer busy={!!working} listen={listen} onSend={send} />
+      {hands && visible && (
+        <HandsFree working={!!working} last={last} onSay={send} onOff={(problem) => {
+          setHands(false);
+          if (problem) setError(problem);
+          else handsFree.save(false);
+        }} />
+      )}
+      <Composer busy={!!working} mic={!hands} onSend={send} />
     </>
   );
 }
@@ -198,7 +217,7 @@ function Trace({ message }: { message: Message }) {
   );
 }
 
-function Composer({ busy, listen, onSend }: { busy: boolean; listen: boolean; onSend(text: string): Promise<boolean> }) {
+function Composer({ busy, mic, onSend }: { busy: boolean; mic: boolean; onSend(text: string): Promise<boolean> }) {
   const [text, setText] = useState("");
   const [voice, setVoice] = useState<"off" | "listening" | "writing">("off");
   const [problem, setProblem] = useState("");
@@ -216,7 +235,6 @@ function Composer({ busy, listen, onSend }: { busy: boolean; listen: boolean; on
 
   // 화면을 떠나면 듣지 않는다.
   useEffect(() => () => { gone.current = true; recording.current?.cancel(); }, []);
-  useEffect(() => { if (listen && canRecord) void hear(); }, [listen]);
 
   async function deliver(sent: string) {
     setText("");
@@ -276,7 +294,7 @@ function Composer({ busy, listen, onSend }: { busy: boolean; listen: boolean; on
           }
         }}
       />
-      {canRecord && !text.trim()
+      {mic && canRecord && !text.trim()
         ? <button type="button" class="send" disabled={busy} aria-label="말로 시키기" onClick={() => void hear()}><Icon d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></button>
         : <button class="send" disabled={busy || !text.trim()} aria-label="보내기"><Icon d="M12 19V5M6 11l6-6 6 6" /></button>}
     </form>
