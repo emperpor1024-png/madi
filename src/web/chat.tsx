@@ -122,6 +122,11 @@ export function ChatView({ chatId }: { chatId?: string }) {
     setMessages((list) => [...list, message]);
   }
 
+  // 메일 속 지시가 사적인 내용을 주소에 실은 링크를 만들게 할 수 있다. 그런 대화에서는 도구가 준 주소만 누를 수 있게 한다.
+  const links = messages.some((m) => m.meta.personal)
+    ? new Set(messages.flatMap((m) => m.meta.tools ?? []).flatMap((t) => t.sources ?? []).map((s) => s.url))
+    : undefined;
+
   // 답이 아직 없거나 끊긴 승인 요청도 사라지지 않게 끝에 보여 준다.
   const placed = new Set(messages.flatMap((m) => m.meta.approvals ?? []));
   const floating = approvals.filter((a) => !placed.has(a.id));
@@ -150,7 +155,7 @@ export function ChatView({ chatId }: { chatId?: string }) {
                   <p class="error">{m.meta.error}</p>
                   {m === last && !working && <button onClick={() => send()}>다시 시도</button>}
                 </div>
-              ) : <Markdown text={m.content} />}
+              ) : <Markdown text={m.content} links={links} />}
               {approvals.filter((a) => m.meta.approvals?.includes(a.id)).map(card)}
               <Trace message={m} />
             </article>

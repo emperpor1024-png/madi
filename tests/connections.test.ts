@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { readBody } from "../src/server/tools/mail";
-import { LLM_KEY, OWNER, startHarness } from "./support/harness";
+import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
 
 const OAUTH = "__Host-madi_oauth";
 let h: Awaited<ReturnType<typeof startHarness>>;
@@ -50,6 +50,7 @@ async function connectGoogle() {
   expect(await comeBack({ code: "good-code", state: url.searchParams.get("state")! })).toBe("/#/settings");
 }
 
+const count = async (table: string) => Number((await h.pool.query(`select count(*) from ${table}`)).rows[0].count);
 const google = async () => (await h.json("GET", "/connections")).find((c: { id: string }) => c.id === "google");
 const lastToolResult = () => JSON.parse(h.state.llmRequests.at(-1)!.messages.findLast((m) => m.role === "tool")!.content);
 const offered = () => h.state.llmRequests.at(-1)!.tools.map((t) => t.function.name);
@@ -251,7 +252,7 @@ test("메일이 나온 대화는 기본으로 다른 AI에 보내지 않고, 넘
   expect(h.state.llmRequests.at(-1)!.messages.at(-1)!.content).toContain("30만원");
 });
 
-test("연결을 모두 써도 외부 호출은 50번을 넘지 않는다", async () => {
+test("연결을 모두 써도 외부 호출은 한도 50번에서 10번 넘게 남는다", async () => {
   h.services.expiresIn = 60;
   await connectGoogle();
   await h.call("PUT", "/connections/github", { token: "github_pat_good" });
@@ -259,7 +260,7 @@ test("연결을 모두 써도 외부 호출은 50번을 넘지 않는다", async
     : { calls: [["list_events", { from: "2026-12-27", to: "2026-12-28" }], ["github_read", { repo: "me/app", number: 1 }]] });
   h.state.outbound = 0;
   expect((await h.say("다 찾아")).at(-1).message.content).toBe("여기까지.");
-  expect(h.state.outbound).toBeLessThanOrEqual(50);
+  expect(h.state.outbound).toBeLessThanOrEqual(40);
 });
 
 test("새 대화의 첫 말이 동시에 두 번 와도 대화는 하나만 남는다", async () => {
@@ -275,4 +276,32 @@ test("웹을 읽고 적은 메모에는 외부 내용이라고 표시한다", as
   script({ calls: [["read_mail", { id: "mail0001" }]] }, { calls: [["save_note", { content: "견적 30만원" }]] }, { content: "끝" });
   await h.say("견적 적어 둬");
   expect((await h.json("GET", "/notes"))[0]).toMatchObject({ outside: true });
+});
+
+test("메일이 나온 대화에서는 검색어를 보여 주고 승인을 받은 뒤에만 웹을 찾는다", async () => {
+  await h.call("PUT", "/providers/tavily/key", { key: SEARCH_KEY });
+  await connectGoogle();
+  script({ calls: [["read_mail", { id: "mail0001" }], ["web_search", { query: "김대리 견적 30만원" }]] }, { content: "카드에서 확인해 주세요." });
+  const events = await h.say("메일에 나온 회사 찾아 줘");
+  const { approval } = events.find((e) => e.t === "approval");
+  expect(approval.preview.fields[0].value).toBe("김대리 견적 30만원");
+  expect(await count("runs")).toBe(1);
+
+  const { message } = await h.json("POST", `/approvals/${approval.id}/approve`);
+  expect(message.content).toContain("서울 주말 날씨");
+  expect(message.meta).toMatchObject({ outside: true, tools: [{ sources: [{ url: "https://weather.example/seoul" }] }] });
+  // 검색 결과는 다음 차례에 AI가 읽을 수 있다.
+  await h.say("정리해 줘", events[0].id);
+  expect(h.state.llmRequests.at(-1)!.messages.some((m) => m.content?.includes("토요일 맑음"))).toBe(true);
+
+  script({ calls: [["web_search", { query: "날씨" }]] }, { content: "끝" });
+  expect((await h.say("날씨")).some((e) => e.t === "approval")).toBe(false);
+});
+
+test("메일을 보고 적은 메모는 다른 대화에서 읽어도 사적인 내용으로 다룬다", async () => {
+  await connectGoogle();
+  script({ calls: [["read_mail", { id: "mail0001" }]] }, { calls: [["save_note", { content: "견적 30만원" }]] }, { content: "끝" });
+  await h.say("견적 적어 둬");
+  script({ calls: [["search_notes", {}]] }, { content: "끝" });
+  expect((await h.say("메모 보여 줘")).at(-1).message.meta.personal).toBe(true);
 });

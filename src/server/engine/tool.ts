@@ -12,6 +12,8 @@ export interface ToolContext {
   access(id: ConnectionId): Promise<Access>;
   /** 이번 차례에 남이 쓴 글(웹, 메일)을 이미 읽었는지 */
   sawOutsideText: boolean;
+  /** 이 대화에 메일, 일정, GitHub 내용이 나왔는지 */
+  sawPersonal: boolean;
 }
 
 export interface ToolResult {
@@ -24,6 +26,8 @@ export interface ToolResult {
   /** 승인 실행 뒤 대화에 남길 한 문장 */
   summary: string;
   sources?: Source[];
+  /** 승인 실행 뒤 summary 대신 보여 줄 내용 */
+  report?: string;
 }
 
 interface Base<S extends z.ZodType> {
@@ -47,6 +51,8 @@ type PreviewOf<S extends z.ZodType> = (args: z.output<S>, ctx: ToolContext) => P
 export type Tool<S extends z.ZodType = z.ZodType> = Base<S> &
   (
     | { level: "read" }
+    /** 사적인 내용이 나온 대화에서는 승인을 받는 읽기. 인자가 다른 회사로 나가는 도구에 쓴다. */
+    | { level: "read"; afterPersonal: "approve"; preview: PreviewOf<S> }
     | { level: "own"; afterOutsideText: "allow" }
     | { level: "own"; afterOutsideText: "approve"; preview: PreviewOf<S> }
     | { level: "external"; preview: PreviewOf<S> }

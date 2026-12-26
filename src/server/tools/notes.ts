@@ -1,7 +1,9 @@
 import { z } from "zod";
-import type { Note } from "../../shared/types";
+import type { Note as NoteView } from "../../shared/types";
 import { defineTool, type ToolContext } from "../engine/tool";
 import { UserError } from "../lib/errors";
+
+type Note = NoteView & { personal: boolean };
 
 export const saveNote = defineTool({
   name: "save_note",
@@ -15,7 +17,7 @@ export const saveNote = defineTool({
     tags: z.array(z.string().max(30)).max(5).default([]).describe("찾기 쉬운 짧은 분류"),
   }),
   async run({ content, tags }, ctx) {
-    const note = await ctx.db.insert<Note>("notes", { content, tags, outside: ctx.sawOutsideText });
+    const note = await ctx.db.insert<Note>("notes", { content, tags, outside: ctx.sawOutsideText, personal: ctx.sawPersonal });
     return { outsideText: false, data: { saved: true, id: note.id }, summary: "메모를 저장했습니다." };
   },
 });
@@ -32,6 +34,7 @@ export const searchNotes = defineTool({
       : await ctx.db.select<Note>("notes", { order: "created_at.desc", limit: 10 });
     return {
       outsideText: notes.some((n) => n.outside),
+      personal: notes.some((n) => n.personal),
       data: { notes: notes.map(({ id, content, tags, created_at }) => ({ id, content: content.slice(0, 1500), tags, created_at })) },
       summary: `메모 ${notes.length}건을 찾았습니다.`,
     };

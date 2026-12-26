@@ -2,8 +2,11 @@ import type { ComponentChildren } from "preact";
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()"']+)/g;
 
+/** 누를 수 있는 주소. 없으면 모두 누를 수 있다. */
+type Links = ReadonlySet<string> | undefined;
+
 /** 답에 쓰는 만큼만 푸는 마크다운. HTML 문자열을 만들지 않으므로 끼워 넣기 공격이 통하지 않는다. */
-function inline(text: string): ComponentChildren[] {
+function format(text: string, links: Links): ComponentChildren[] {
   const out: ComponentChildren[] = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -11,6 +14,7 @@ function inline(text: string): ComponentChildren[] {
     const [whole, code, bold, label, href, bare] = m;
     if (code) out.push(<code>{code.slice(1, -1)}</code>);
     else if (bold) out.push(<strong>{bold.slice(2, -2)}</strong>);
+    else if (links && !links.has((href ?? bare)!)) out.push(href ? `${label} (${href})` : bare);
     else out.push(<a href={href ?? bare} target="_blank" rel="noreferrer">{label ?? bare}</a>);
     last = m.index + whole.length;
   }
@@ -20,7 +24,8 @@ function inline(text: string): ComponentChildren[] {
 
 const cells = (row: string) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, links }: { text: string; links?: Links }) {
+  const inline = (part: string) => format(part, links);
   const lines = text.split("\n");
   const blocks: ComponentChildren[] = [];
   let i = 0;

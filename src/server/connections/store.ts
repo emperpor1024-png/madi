@@ -50,6 +50,7 @@ const context = (row: { id: string; user_id: string; provider: ConnectionId }) =
 /** 외부 서비스의 토큰을 다루는 유일한 곳. 토큰은 도구에만 건네고 화면으로는 내보내지 않는다. */
 export class Connections {
   private readonly opened = new Map<ConnectionId, Promise<Access>>();
+  private rows?: Row[];
 
   constructor(
     private readonly env: Env,
@@ -58,9 +59,8 @@ export class Connections {
   ) {}
 
   async list(): Promise<ConnectionState[]> {
-    const rows = await this.server.select<Row>("connections", {
-      select: "provider,account,scopes,status,expires_at", user_id: `eq.${this.userId}`,
-    });
+    // 바로 이어서 access()가 쓰므로 한 번에 읽어 둔다.
+    const rows = (this.rows = await this.server.select<Row>("connections", { user_id: `eq.${this.userId}` }));
     return (["google", "github"] as const).map((id) => {
       const row = rows.find((r) => r.provider === id);
       return {
@@ -134,7 +134,9 @@ export class Connections {
   }
 
   private async load(id: ConnectionId): Promise<Access> {
-    const [row] = await this.server.select<Row>("connections", this.mine(id));
+    const row = this.rows
+      ? this.rows.find((r) => r.provider === id)
+      : (await this.server.select<Row>("connections", this.mine(id)))[0];
     if (!row) throw new UserError(`${LABELS[id]}이 연결되어 있지 않습니다. 설정에서 연결해 주세요.`);
     if (row.status === "expired") throw expired(id);
     if (id === "github") return { token: (await this.open<GithubSecret>(row)).token, scopes: [] };

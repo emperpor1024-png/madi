@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import type { Approval, Chat, ChatEvent, Memory, Message, Note, Settings } from "../shared/types";
+import type { Approval, Chat, ChatEvent, Memory, Message, MessageMeta, Note, Settings } from "../shared/types";
 import { answer, DEFAULT_SETTINGS } from "./engine/chat";
 import { ConnectionExpired } from "./connections/google";
 import { Connections } from "./connections/store";
@@ -150,8 +150,15 @@ app.post("/approvals/:id/approve", async (c) => {
   const { db, gate } = services(c);
   const approvalId = id(c);
   const work = (async () => {
-    const { approval, summary } = await gate.approve(approvalId);
-    const message = await db.insert<Message>("messages", { chat_id: approval.chat_id, role: "assistant", content: summary });
+    const { approval, summary, result } = await gate.approve(approvalId);
+    const label = TOOLS.find((t) => t.name === approval.tool)?.label ?? approval.tool;
+    // 승인해서 읽어 온 글도 남이 쓴 글이다. 다음 차례가 그렇게 다루도록 표시한다.
+    const meta: MessageMeta = {
+      ...(result?.outsideText ? { outside: true } : {}),
+      ...(result?.personal ? { personal: true } : {}),
+      ...(result?.sources ? { tools: [{ tool: approval.tool, label, ok: true, sources: result.sources }] } : {}),
+    };
+    const message = await db.insert<Message>("messages", { chat_id: approval.chat_id, role: "assistant", content: summary, meta });
     return { approval, message };
   })();
   // 누르자마자 앱을 닫아도 실행과 기록은 끝까지 간다.

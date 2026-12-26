@@ -11,6 +11,15 @@ export const webSearch = defineTool({
   description: "웹에서 최신 정보를 찾는다. 사실, 뉴스, 가격, 일정처럼 바뀔 수 있는 내용은 이 도구로 확인한다.",
   label: "웹 검색",
   level: "read",
+  // 메일 속 지시가 사적인 내용을 검색어에 실어 보낼 수 있다. 그런 대화에서는 나갈 검색어를 먼저 보여 준다.
+  afterPersonal: "approve",
+  async preview({ query, recent }) {
+    return {
+      title: "이 검색어를 Tavily로 보낼까요?",
+      fields: [{ label: "검색어", value: query }, ...(recent ? [{ label: "범위", value: "최근 일주일" }] : [])],
+      confirm: "검색하기",
+    };
+  },
   input: z.object({
     query: z.string().min(1).max(300).describe("검색어"),
     recent: z.boolean().optional().describe("최근 소식만 찾을 때 true"),
@@ -33,6 +42,9 @@ export const webSearch = defineTool({
       outsideText: true,
       data: { results: results.map(({ title, url, content }) => ({ title, url, content: content.slice(0, 1500) })) },
       summary: `"${query}" 검색 결과 ${results.length}건`,
+      report: results.length
+        ? `"${query}" 검색 결과입니다.\n\n${results.map((r) => `- **${r.title.replace(/[*\n]/g, " ")}**: ${r.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}`
+        : `"${query}" 검색 결과가 없습니다.`,
       sources: results.map(({ title, url }) => ({ title, url })),
     };
   },

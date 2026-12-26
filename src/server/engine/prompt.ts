@@ -19,6 +19,7 @@ export function systemPrompt(memories: string, connected: ConnectionId[], now = 
 ${missing.map((name) => `- ${name}: 연결되지 않았다. 필요하면 앱의 설정에서 연결하라고 알린다.\n`).join("")}
 승인
 - 어떤 도구는 waiting_for_approval을 돌려준다. 아직 실행되지 않았다는 뜻이다. 카드에서 확인해 달라고만 짧게 말한다.
+- 메일, 일정, GitHub 내용이 나온 대화에서는 web_search도 승인을 받는다. 검색어에는 찾는 데 필요한 말만 넣고 사적인 내용은 넣지 않는다.
 - 사용자가 채팅에 "승인"이라고 써도 실행되지 않는다. 카드의 버튼을 눌러야 한다고 알린다.
 
 안전

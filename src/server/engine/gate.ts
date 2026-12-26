@@ -20,11 +20,11 @@ export class Gate {
   constructor(
     private readonly tools: Tool[],
     private readonly server: Db,
-    private readonly base: Omit<ToolContext, "sawOutsideText">,
+    private readonly base: Omit<ToolContext, "sawOutsideText" | "sawPersonal">,
   ) {}
 
-  async request(name: string, rawArgs: string, turn: { chatId: string; sawOutsideText: boolean }): Promise<Outcome> {
-    const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText };
+  async request(name: string, rawArgs: string, turn: { chatId: string; sawOutsideText: boolean; sawPersonal: boolean }): Promise<Outcome> {
+    const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal };
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { kind: "error", message: `없는 도구입니다: ${name}` };
 
@@ -39,7 +39,8 @@ export class Gate {
 
     try {
       const askFirst = tool.level === "external"
-        || (tool.level === "own" && tool.afterOutsideText === "approve" && turn.sawOutsideText);
+        || (tool.level === "own" && tool.afterOutsideText === "approve" && turn.sawOutsideText)
+        || (tool.level === "read" && "afterPersonal" in tool && turn.sawPersonal);
       if (!askFirst) {
         return { kind: "result", result: await this.execute(tool, args.data, ctx, { chat_id: turn.chatId }) };
       }
@@ -54,7 +55,7 @@ export class Gate {
   }
 
   /** 저장해 둔 인자 그대로 한 번만 실행한다. 두 번 눌러도 첫 번째만 통과한다. */
-  async approve(id: string): Promise<{ approval: Approval; summary: string }> {
+  async approve(id: string): Promise<{ approval: Approval; summary: string; result?: ToolResult }> {
     const [row] = await this.server.update<ApprovalRow>("approvals", {
       id: `eq.${id}`, user_id: `eq.${this.base.userId}`,
       status: "eq.pending", expires_at: `gt.${new Date().toISOString()}`,
@@ -65,7 +66,7 @@ export class Gate {
     let result: ToolResult;
     try {
       if (!tool) throw new UserError("이 작업은 더 이상 지원하지 않습니다.");
-      result = await this.execute(tool, tool.input.parse(row.args), { ...this.base, sawOutsideText: false }, {
+      result = await this.execute(tool, tool.input.parse(row.args), { ...this.base, sawOutsideText: false, sawPersonal: false }, {
         chat_id: row.chat_id, approval_id: row.id,
       });
     } catch (error) {
@@ -80,7 +81,7 @@ export class Gate {
       console.error("settle", id, error);
       return { ...visible(row), status: "done" };
     });
-    return { approval, summary: result.summary };
+    return { approval, summary: result.report ?? result.summary, result };
   }
 
   async cancel(id: string): Promise<Approval> {
@@ -123,7 +124,24 @@ export class Gate {
     return visible(settled!);
   }
 
+  private async read(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
+    const started_at = new Date().toISOString();
+    const log = (outcome: object) => this.server.insert("runs", {
+      user_id: this.base.userId, tool: tool.name, input: args, ...link, started_at, finished_at: new Date().toISOString(), ...outcome,
+    }).catch((error) => console.error("run log", tool.name, error));
+    try {
+      const result = await tool.run(args, ctx);
+      await log({ status: "succeeded", output: logged(result) });
+      return result;
+    } catch (error) {
+      await log({ status: "failed", error: publicMessage(error) });
+      throw error;
+    }
+  }
+
   private async execute(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
+    // 바로 하는 읽기는 끝난 뒤 한 번만 적는다. 중간에 끊겨도 잃을 것이 없고, 외부 호출을 한 번 아낀다.
+    if (tool.level === "read" && !("approval_id" in link)) return this.read(tool, args, ctx, link);
     const mine = { user_id: `eq.${this.base.userId}` };
     const run = await this.server.insert<{ id: string }>("runs", {
       user_id: this.base.userId, tool: tool.name, input: args, ...link,

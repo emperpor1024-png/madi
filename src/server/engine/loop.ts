@@ -61,7 +61,7 @@ export async function runTurn(turn: Turn): Promise<string> {
       if (tool) turn.onTool(tool.label);
 
       const outcome = await turn.gate.request(call.function.name, call.function.arguments, {
-        chatId: turn.chatId, sawOutsideText: taint.outside,
+        chatId: turn.chatId, sawOutsideText: taint.outside, sawPersonal: taint.personal,
       });
       const label = tool?.label ?? call.function.name;
       if (outcome.kind === "result") {
