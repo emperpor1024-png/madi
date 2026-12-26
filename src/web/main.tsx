@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { whenSignedOut } from "./api";
 import { ChatView } from "./chat";
 import { JobsPage, RunsPage } from "./jobs";
-import { Login } from "./login";
+import { Login, takeLink } from "./login";
 import { ListPage, MemoriesPage, NotesPage } from "./pages";
 import { SettingsPage } from "./settings";
 import "./style.css";
@@ -11,7 +11,10 @@ import "./style.css";
 // 로그인 여부만 기억한다. 토큰은 HttpOnly 쿠키에 있어 여기서 볼 수 없다.
 const FLAG = "madi-signed-in";
 
+const arrived = takeLink();
+
 function App() {
+  const [link, setLink] = useState(arrived);
   const [route, setRoute] = useState(location.hash.slice(1) || "/");
   const [signedIn, setSignedIn] = useState(localStorage.getItem(FLAG) === "1");
 
@@ -28,7 +31,7 @@ function App() {
     return () => removeEventListener("hashchange", onHash);
   }, []);
 
-  if (!signedIn) return <Login onDone={() => change(true)} />;
+  if (link || !signedIn) return <Login link={link} onDone={() => { setLink(null); change(true); }} />;
   if (route === "/list") return <ListPage />;
   if (route === "/notes") return <NotesPage />;
   if (route === "/jobs") return <JobsPage />;

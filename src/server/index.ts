@@ -10,7 +10,7 @@ import { openTurn } from "./engine/turn";
 import { Push } from "./jobs/push";
 import { tick } from "./jobs/run";
 import { nextRun, scheduleText } from "./jobs/schedule";
-import { login, loginWithPasskey, logout, logoutOthers, requireSession } from "./lib/auth";
+import { login, loginWithLink, loginWithPasskey, logout, logoutOthers, requireSession } from "./lib/auth";
 import { askPasskeys, type Challenge, passkeyState } from "./lib/passkeys";
 import { Db } from "./lib/db";
 import { type App, type Env, missingSettings } from "./lib/env";
@@ -79,6 +79,12 @@ app.post("/login", async (c) => {
   const { email, password } = await body(c, z.object({ email: z.email(), password: z.string().min(1).max(200) }));
   await limitLogin(c);
   await login(c, email, password);
+  return c.json({ ok: true });
+});
+
+app.post("/login/link", async (c) => {
+  await limitLogin(c);
+  await loginWithLink(c, await body(c, z.object({ access_token: z.string().max(5000), refresh_token: z.string().max(500) })));
   return c.json({ ok: true });
 });
 

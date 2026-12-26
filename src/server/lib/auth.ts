@@ -49,11 +49,22 @@ function storeTokens(c: Context, tokens: TokenResponse) {
 export async function login(c: Context<App>, email: string, password: string) {
   const tokens = await requestTokens(c.env, "password", { email, password });
   if (!tokens) throw new UserError("이메일이나 비밀번호가 맞지 않습니다.", 401);
-  // 확인하지 못하면 막는다. 방금 만든 세션도 남기지 않는다.
+  await enterUnlessLocked(c, tokens);
+}
+
+/** 메일 링크로 들어온다. 비밀번호를 잊었을 때 기기를 등록하러 들어오는 길이고, 등록이 끝나면 함께 막힌다. */
+export async function loginWithLink(c: Context<App>, link: { access_token: string; refresh_token: string }) {
+  const current = await verify(c.env, link.access_token);
+  if (!current) throw new UserError("링크를 쓸 수 없습니다. 새 링크를 받아 주세요.", 401);
+  await enterUnlessLocked(c, { ...link, expires_in: Math.floor(current.exp - Date.now() / 1000) });
+}
+
+/** 등록한 기기로만 들어오기로 했으면 다른 길로 만든 세션은 지운다. 확인하지 못해도 막는다. */
+async function enterUnlessLocked(c: Context<App>, tokens: TokenResponse) {
   const state = await passkeyState(c.env, tokens.access_token).catch(() => null);
   if (!state || state.only) {
     await endSessions(c.env, tokens.access_token, "local");
-    throw new UserError(state ? "비밀번호로는 로그인할 수 없습니다. 등록한 기기로 로그인해 주세요." : "로그인 서버가 응답하지 않습니다.", state ? 403 : 503);
+    throw new UserError(state ? "등록한 기기로만 로그인할 수 있습니다." : "로그인 서버가 응답하지 않습니다.", state ? 403 : 503);
   }
   storeTokens(c, tokens);
 }

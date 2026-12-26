@@ -33,6 +33,7 @@ const json = async <T>(method: string, path: string, body?: object): Promise<T> 
 
 export const api = {
   login: (email: string, password: string) => json("POST", "/login", { email, password }),
+  linkLogin: (access_token: string, refresh_token: string) => json("POST", "/login/link", { access_token, refresh_token }),
   startPasskeyLogin: () => json<Challenge>("POST", "/login/passkey/start"),
   passkeyLogin: (answer: Answer) => json("POST", "/login/passkey", answer),
   passkeys: () => json<PasskeyState>("GET", "/passkeys"),

@@ -468,6 +468,19 @@ test("다른 기기만 로그아웃하고 지금 기기는 그대로 둔다", as
   expect((await h.call("GET", "/chats")).status).toBe(200);
 });
 
+test("메일 링크로 들어오되, 서명이 다르거나 끝난 토큰은 받지 않는다", async () => {
+  h.cookies.clear();
+  const token = await h.supabase.sign(OWNER.id, 3600);
+  for (const access_token of [`${token.slice(0, -6)}AAAAAA`, await h.supabase.sign(OWNER.id, -10), "x"]) {
+    expect((await h.call("POST", "/login/link", { access_token, refresh_token: "r" })).status).toBe(401);
+  }
+  expect(h.cookies.size).toBe(0);
+  const entered = await h.call("POST", "/login/link", { access_token: token, refresh_token: "r" });
+  expect(entered.text).toBe('{"ok":true}');
+  for (const cookie of entered.headers.getSetCookie()) expect(cookie).toMatch(/HttpOnly/);
+  expect((await h.call("GET", "/chats")).status).toBe(200);
+});
+
 test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고, 그 뒤에는 막힌다", async () => {
   const { passkeys } = h.supabase;
   const answer = (id: string, challenge_id = "00000000-0000-4000-8000-0000000000cc") => ({ challenge_id, credential: { id, response: {} } });
@@ -505,6 +518,12 @@ test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고,
     expect(h.supabase.logouts).toEqual(["local"]);
     passkeys.mode = "broken";
     expect((await signIn()).status).toBe(503);
+    expect(h.cookies.size).toBe(0);
+
+    // 메일 링크도 똑같이 막힌다.
+    passkeys.mode = "on";
+    const link = { access_token: await h.supabase.sign(OWNER.id, 3600), refresh_token: "r" };
+    expect((await h.call("POST", "/login/link", link)).status).toBe(403);
     expect(h.cookies.size).toBe(0);
 
     // 기기를 모두 잃어버리면 Supabase에서 끄거나 지워서 다시 연다.
