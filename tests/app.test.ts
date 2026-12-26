@@ -568,6 +568,8 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   }
   expect(answerCall("내일은?", true)).toEqual({ text: "내일은?", called: false });
 
+  expect(answerCall("시청해 주셔서 감사합니다.", true).text).toBe("");
+
   const hear = (mode: string) => h.call("POST", `/voice/${mode}`, new Blob([new Uint8Array(10)]), { "content-type": "audio/mp4" });
   h.state.speech = "비밀 이야기";
   expect((await hear("call")).text).toBe('{"text":"","called":false}');

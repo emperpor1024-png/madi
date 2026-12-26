@@ -86,13 +86,16 @@ export async function record(onLevel: (level: number) => void): Promise<Recordin
 /** 말소리 앞부분이 잘리지 않게 늘 녹음하고, 조용하면 이만큼마다 버리고 새로 시작한다. */
 const FRESH_MS = 2_500;
 const SHORT_PAUSE_MS = 900;
+/** 시키는 말은 생각하며 잠깐 멈추기도 하니 조금 더 기다린다. */
+const TALK_PAUSE_MS = 1_400;
 const MIN_SPEECH_MS = 250;
 const MAX_SPEECH_MS = 20_000;
 /** 텔레비전처럼 계속 말소리가 나도 무료 한도(1분 20번)를 넘지 않게 한다. */
 const MAX_PER_MINUTE = 15;
 
 export interface Ear {
-  open(on: boolean): void;
+  /** patient면 말이 끝났다고 보기까지 조금 더 기다린다. */
+  open(on: boolean, patient?: boolean): void;
   close(): void;
   running(): boolean;
   resume(): void;
@@ -105,6 +108,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   const { context, level: measure } = meterOf(stream);
   let open = false;
   let closed = false;
+  let pause = SHORT_PAUSE_MS;
   let quiet = 0.02;
   let sent: number[] = [];
   let recorder: MediaRecorder | null = null;
@@ -142,7 +146,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
       last = now;
       if (now - first > MIN_SPEECH_MS) on.onSpeech();
     }
-    if (first && now - last > SHORT_PAUSE_MS) {
+    if (first && now - last > pause) {
       sent = sent.filter((t) => t > now - 60_000);
       const use = last - first >= MIN_SPEECH_MS && sent.length < MAX_PER_MINUTE;
       if (use) sent.push(now);
@@ -165,7 +169,8 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   };
   stream.getTracks().forEach((t) => { t.onended = () => { close(); on.onEnd(); }; });
   return {
-    open(value) {
+    open(value, patient = false) {
+      pause = patient ? TALK_PAUSE_MS : SHORT_PAUSE_MS;
       if (open === value || closed) return;
       open = value;
       stream.getTracks().forEach((t) => { t.enabled = value; });
