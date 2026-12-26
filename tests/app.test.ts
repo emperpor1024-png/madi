@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Gate } from "../src/server/engine/gate";
 import { defineTool } from "../src/server/engine/tool";
 import { decrypt, encrypt } from "../src/server/lib/crypto";
+import { answerCall } from "../src/server/voice";
 import { Db } from "../src/server/lib/db";
 import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
 import { SECRET } from "./support/supabase";
@@ -537,4 +538,42 @@ test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고,
     passkeys.mode = "off";
     passkeys.list = [];
   }
+});
+
+test("녹음을 글로 바꾸고, 소리가 아니거나 너무 크거나 키가 없으면 보내지 않는다", async () => {
+  const say = (audio: Blob, type = "audio/mp4") => h.call("POST", "/voice", audio, { "content-type": type });
+  const sound = new Blob([new Uint8Array(1000)]);
+  expect((await say(sound)).text).toBe('{"text":"내일 날씨 알려 줘"}');
+  const file = h.state.heard!.get("file") as File;
+  expect([file.name, file.size, h.state.heard!.get("language")]).toEqual(["voice.m4a", 1000, "ko"]);
+  expect(await count("runs") + await count("messages")).toBe(0);
+
+  h.state.heard = null;
+  expect((await say(sound, "text/html")).status).toBe(400);
+  expect((await say(new Blob([]))).status).toBe(400);
+  expect((await say(new Blob([new Uint8Array(5_000_001)]))).status).toBe(400);
+  await h.call("DELETE", "/providers/groq/key");
+  expect((await say(sound)).text).toContain("Groq이나 OpenAI 키");
+  h.cookies.clear();
+  expect((await say(sound)).status).toBe(401);
+  expect(h.state.heard).toBeNull();
+});
+
+test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말은 돌려주지 않는다", async () => {
+  for (const [heard, text] of [["자비스, 내일 날씨 알려 줘", "내일 날씨 알려 줘"], ["자비스.", ""], ["헤이 자비스야 할 일 보여 줘", "할 일 보여 줘"], ["Jarvis, 뉴스", "뉴스"]] as const) {
+    expect(answerCall(heard, false), heard).toEqual({ text, called: true });
+  }
+  for (const heard of ["어제 자비스 영화 봤어", "자비스러운 마음", "시청해 주셔서 감사합니다", ""]) {
+    expect(answerCall(heard, false), heard).toEqual({ text: "", called: false });
+  }
+  expect(answerCall("내일은?", true)).toEqual({ text: "내일은?", called: false });
+
+  const hear = (mode: string) => h.call("POST", `/voice/${mode}`, new Blob([new Uint8Array(10)]), { "content-type": "audio/mp4" });
+  h.state.speech = "비밀 이야기";
+  expect((await hear("call")).text).toBe('{"text":"","called":false}');
+  h.state.speech = "";
+  expect((await hear("awake")).status).toBe(200);
+  expect((await hear("other")).status).toBe(404);
+  h.cookies.clear();
+  expect((await hear("call")).status).toBe(401);
 });

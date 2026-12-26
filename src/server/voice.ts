@@ -1,0 +1,53 @@
+import { UserError } from "./lib/errors";
+import type { KeyStore } from "./llm/keys";
+import { provider } from "./llm/providers";
+
+const MAX_BYTES = 5_000_000;
+/** 앞의 것부터 키가 있으면 쓴다. */
+const HEARS = [["groq", "whisper-large-v3-turbo"], ["openai", "gpt-4o-mini-transcribe"]] as const;
+/** 형식은 파일 이름의 끝으로 알아본다. */
+const TYPES: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg", "audio/wav": "wav" };
+
+/** 받아쓰기가 "자비스"를 적는 여러 모습. 말의 맨 앞에 있을 때만 부른 것으로 본다. */
+const CALL = /^[\s"'.,!?~]*(?:(?:헤이|하이|저기|야)[\s,]*)?(?:[자쟈차저][비피][스쓰수즈시]|jarvis)(?:야|아|님|씨)?(?![가-힣])[\s"'.,!?~]*/i;
+
+/** 부른 말을 떼어 낸다. 부르지 않았으면 들은 말을 돌려주지 않는다. */
+export function answerCall(heard: string, awake: boolean): { text: string; called: boolean } {
+  const call = heard.match(CALL);
+  return { text: call ? heard.slice(call[0].length).trim() : awake ? heard : "", called: !!call };
+}
+
+/** 녹음을 글로 바꾼다. 녹음은 어디에도 남기지 않는다. */
+export async function transcribe(keys: KeyStore, request: Request, calling = false): Promise<string> {
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+  const ending = TYPES[type];
+  if (!ending) throw new UserError("이 브라우저의 녹음은 글로 바꿀 수 없습니다.");
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES) throw new UserError("녹음이 너무 깁니다. 짧게 나눠 말해 주세요.");
+  const audio = await request.arrayBuffer();
+  if (!audio.byteLength || audio.byteLength > MAX_BYTES) throw new UserError(audio.byteLength ? "녹음이 너무 깁니다. 짧게 나눠 말해 주세요." : "녹음된 것이 없습니다.");
+
+  for (const [id, model] of HEARS) {
+    const key = await keys.reveal(id);
+    if (!key) continue;
+    const form = new FormData();
+    form.set("file", new File([audio], `voice.${ending}`, { type }));
+    form.set("model", model);
+    form.set("language", "ko");
+    form.set("response_format", "json");
+    // 드문 이름을 알아듣게 미리 알려 준다. 시키는 말을 함께 적으면 잡음을 그 말로 적는 일이 있어 이름만 적는다.
+    if (calling) form.set("prompt", "자비스");
+    const response = await fetch(`${provider(id)!.base}/audio/transcriptions`, {
+      method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    if (response?.ok) {
+      const text = ((await response.json()) as { text?: string }).text?.trim();
+      if (!text && calling) return "";
+      if (!text) throw new UserError("말을 알아듣지 못했습니다. 다시 말해 주세요.");
+      return text.slice(0, 8000);
+    }
+    console.warn("voice", id, response?.status);
+    if (response?.status === 429) throw new UserError("음성을 너무 많이 썼습니다. 잠시 후 다시 해 주세요.", 429);
+    throw new UserError("말을 글로 바꾸지 못했습니다. 다시 해 주세요.", 502);
+  }
+  throw new UserError("음성은 Groq이나 OpenAI 키가 있어야 쓸 수 있습니다. 설정에서 넣어 주세요.");
+}

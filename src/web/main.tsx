@@ -38,7 +38,7 @@ function App() {
   if (route === "/runs") return <RunsPage />;
   if (route === "/memories") return <MemoriesPage />;
   if (route.split("?")[0] === "/settings") return <SettingsPage onSignedOut={() => change(false)} />;
-  return <ChatView chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
+  return <ChatView listen={route === "/listen"} chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
 }
 
 render(<App />, document.getElementById("app")!);

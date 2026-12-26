@@ -18,6 +18,7 @@ import { publicMessage, UserError } from "./lib/errors";
 import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
 import { checkRoom, LABELS, mailText } from "./tools/jobs";
+import { answerCall, transcribe } from "./voice";
 
 const app = new Hono<App>().basePath("/api");
 
@@ -190,6 +191,12 @@ app.post("/chat", async (c) => {
   );
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
 });
+
+app.post("/voice", async (c) => c.json({ text: await transcribe(services(c).keys, c.req.raw) }));
+
+// 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.
+app.post("/voice/:mode{call|awake}", async (c) =>
+  c.json(answerCall(await transcribe(services(c).keys, c.req.raw, true), c.req.param("mode") === "awake")));
 
 app.post("/approvals/:id/approve", async (c) => {
   const { db, gate } = services(c);

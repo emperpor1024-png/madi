@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Approval, ChatEvent, Message } from "../shared/types";
 import { api } from "./api";
 import { ApprovalCard } from "./approval";
+import { HandsFree, handsFree } from "./hands-free";
 import { Markdown } from "./markdown";
 import { Icon, messageOf } from "./ui";
+import { canRecord, record, type Recording } from "./voice";
 
 const POLL_MS = 3_000;
 
@@ -13,13 +15,16 @@ const EXAMPLES = [
   "나는 답을 세 줄 이내로 받는 게 좋아. 기억해 줘",
 ];
 
-export function ChatView({ chatId }: { chatId?: string }) {
+export function ChatView({ chatId, listen = false }: { chatId?: string; listen?: boolean }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [working, setWorking] = useState<string | null>(null);
   /** 이 화면과 연결이 끊겼지만 서버가 아직 처리하고 있는지 */
   const [away, setAway] = useState(false);
   const [error, setError] = useState("");
+  // 주소로 켠 것은 이 화면을 떠나면 꺼진다. 남이 만든 링크가 늘 듣게 만들지는 못한다.
+  const [hands, setHands] = useState(handsFree.saved() || (listen && canRecord));
+  const [visible, setVisible] = useState(document.visibilityState === "visible");
   // 새 대화가 만들어지면 주소가 바뀐다. 그때 이미 화면에 있는 내용을 다시 불러오지 않는다.
   const shown = useRef<string | undefined>(undefined);
   const end = useRef<HTMLDivElement>(null);
@@ -67,6 +72,14 @@ export function ChatView({ chatId }: { chatId?: string }) {
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
   }, [working]);
+
+  // 화면이 가려지면 마이크를 놓는다.
+  useEffect(() => {
+    const change = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
+  useEffect(() => { if (listen && canRecord) setHands(true); }, [listen]);
 
   useLayoutEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, approvals, working]);
 
@@ -172,7 +185,14 @@ export function ChatView({ chatId }: { chatId?: string }) {
         {error && <p class="error" role="alert">{error}</p>}
         <div ref={end} class="end" />
       </main>
-      <Composer busy={!!working} onSend={send} />
+      {hands && visible && (
+        <HandsFree working={!!working} last={last} onSay={send} onOff={(problem) => {
+          setHands(false);
+          if (problem) setError(problem);
+          else handsFree.save(false);
+        }} />
+      )}
+      <Composer busy={!!working} mic={!hands} onSend={send} />
     </>
   );
 }
@@ -197,25 +217,72 @@ function Trace({ message }: { message: Message }) {
   );
 }
 
-function Composer({ busy, onSend }: { busy: boolean; onSend(text: string): Promise<boolean> }) {
+function Composer({ busy, mic, onSend }: { busy: boolean; mic: boolean; onSend(text: string): Promise<boolean> }) {
   const [text, setText] = useState("");
+  const [voice, setVoice] = useState<"off" | "listening" | "writing">("off");
+  const [problem, setProblem] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
+  const meter = useRef<HTMLSpanElement>(null);
+  const recording = useRef<Recording | null>(null);
+  const gone = useRef(false);
 
   useLayoutEffect(() => {
-    const el = field.current!;
+    const el = field.current;
+    if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
+  }, [text, voice]);
 
-  async function submit() {
-    const sent = text.trim();
-    if (!sent || busy) return;
+  // 화면을 떠나면 듣지 않는다.
+  useEffect(() => () => { gone.current = true; recording.current?.cancel(); }, []);
+
+  async function deliver(sent: string) {
     setText("");
     if (!(await onSend(sent))) setText((now) => now || sent);
   }
 
+  async function submit() {
+    const sent = text.trim();
+    if (sent && !busy) await deliver(sent);
+  }
+
+  async function hear() {
+    if (recording.current || busy) return;
+    setProblem("");
+    setVoice("listening");
+    try {
+      const now = recording.current = await record((level) => { meter.current?.style.setProperty("--level", String(Math.min(1, level * 8))); });
+      if (gone.current) return now.cancel();
+      const audio = await now.done;
+      if (!audio) return;
+      setVoice("writing");
+      const heard = (await api.voice(audio)).text;
+      if (!gone.current) void deliver(heard);
+    } catch (e) {
+      setProblem(messageOf(e));
+    } finally {
+      recording.current = null;
+      setVoice("off");
+    }
+  }
+
+  if (voice !== "off") {
+    return (
+      <div class="composer hearing" role="status">
+        <span class="meter" ref={meter} aria-hidden="true" />
+        <p>{voice === "listening" ? "듣고 있습니다" : "글로 바꾸는 중"}</p>
+        {voice === "listening" && (
+          <>
+            <button class="plain" onClick={() => recording.current?.cancel()}>취소</button>
+            <button class="primary" onClick={() => recording.current?.finish()}>다 말했음</button>
+          </>
+        )}
+      </div>
+    );
+  }
   return (
     <form class="composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      {problem && <p class="error" role="alert">{problem}</p>}
       <textarea
         ref={field} rows={1} maxLength={8000} value={text} placeholder="시킬 일을 적어 주세요" aria-label="시킬 일"
         onInput={(e) => setText(e.currentTarget.value)}
@@ -227,7 +294,9 @@ function Composer({ busy, onSend }: { busy: boolean; onSend(text: string): Promi
           }
         }}
       />
-      <button class="send" disabled={busy || !text.trim()} aria-label="보내기"><Icon d="M12 19V5M6 11l6-6 6 6" /></button>
+      {mic && canRecord && !text.trim()
+        ? <button type="button" class="send" disabled={busy} aria-label="말로 시키기" onClick={() => void hear()}><Icon d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></button>
+        : <button class="send" disabled={busy || !text.trim()} aria-label="보내기"><Icon d="M12 19V5M6 11l6-6 6 6" /></button>}
     </form>
   );
 }
