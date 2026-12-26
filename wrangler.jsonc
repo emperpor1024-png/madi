@@ -13,5 +13,8 @@
     "run_worker_first": ["/api/*"]
   },
   // SUPABASE_SECRET_KEY와 MASTER_KEY는 Cloudflare의 비밀 값으로만 둔다.
-  "vars": { "SUPABASE_URL": "", "SUPABASE_PUBLISHABLE_KEY": "" }
+  "vars": { 
+    "SUPABASE_URL": "https://nkdodlmyjhslfzsvqxpq.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_ElI3CyJqTKlsHHkLceJL4A_7Jhw-fQs"
+   }
 }
