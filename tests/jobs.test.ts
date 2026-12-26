@@ -360,3 +360,18 @@ test("알림이 여섯 개 넘게 밀려도 순서대로 모두 오고, 띄우�
   await h.json("POST", "/alerts/shown", { endpoint: DEVICE, id: rest[0]!.id - 1 });
   expect(await waiting(DEVICE)).toEqual([]);
 });
+
+test("푸시 서버가 멈췄으면 한 번 더 보내고, 못 보낸 것과 켠 기기가 없는 것을 나눠 적는다", async () => {
+  await h.call("POST", "/push", { endpoint: DEVICE });
+  h.services.pushes = [];
+  h.services.pushStatus = 503;
+  await add({ kind: "remind", title: "약", detail: "약", at_time: "08:00" });
+  await due();
+  await h.tick();
+  expect(h.services.pushes).toHaveLength(2);
+  expect((await h.json("GET", "/runs"))[0].summary).toBe("대화에 남겼지만 알림은 보내지 못했습니다.");
+  await h.call("DELETE", "/push", { endpoint: DEVICE });
+  await due();
+  await h.tick();
+  expect((await h.json("GET", "/runs"))[0].summary).toBe("대화에 남겼습니다. 알림을 켠 기기가 없습니다.");
+});

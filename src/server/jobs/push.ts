@@ -13,6 +13,12 @@ interface Key extends Sealed {
   public_key: string;
 }
 
+/** 켜 둔 기기 수와, 푸시 서버가 신호를 받아 준 기기 수 */
+export interface Sent {
+  devices: number;
+  reached: number;
+}
+
 interface Subscription {
   endpoint: string;
   origin: string;
@@ -38,34 +44,36 @@ export class Push {
     await this.server.delete("push_subscriptions", { endpoint: `eq.${endpoint}`, user_id: `eq.${this.userId}` });
   }
 
-  /** 알림을 남기고 켜 둔 기기를 깨운다. 신호를 받은 기기 수를 돌려준다. */
-  async alert(title: string, body: string, chatId: string | null): Promise<number> {
+  /** 알림을 남기고 켜 둔 기기를 깨운다. */
+  async alert(title: string, body: string, chatId: string | null): Promise<Sent> {
     await this.server.insert("alerts", { user_id: this.userId, title, body: body.slice(0, 300), chat_id: chatId });
     return this.signal();
   }
 
-  /** 켜 둔 기기를 깨운다. 신호를 받은 기기 수를 돌려준다. */
-  async signal(): Promise<number> {
+  /** 켜 둔 기기를 깨운다. 푸시 서버가 잠깐 멈췄으면 한 번만 더 보낸다. 그래도 못 가면 다음 신호 때 함께 뜬다. */
+  async signal(): Promise<Sent> {
     const [devices, key] = await Promise.all([
       this.server.select<Subscription>("push_subscriptions", { user_id: `eq.${this.userId}`, order: "created_at.desc", limit: MAX_DEVICES }),
       this.key(),
     ]);
-    if (!key || !devices.length) return 0;
+    if (!key || !devices.length) return { devices: 0, reached: 0 };
     const secret = await importJWK(JSON.parse(await unseal(this.env, key, CONTEXT)), "ES256");
     const sent = await Promise.all(devices.map(async ({ endpoint, origin }) => {
       const token = await new SignJWT({}).setProtectedHeader({ alg: "ES256", typ: "JWT" })
         .setAudience(new URL(endpoint).origin).setSubject(origin).setExpirationTime("12h").sign(secret);
-      const response = await fetch(endpoint, {
+      const send = () => fetch(endpoint, {
         method: "POST", headers: { authorization: `vapid t=${token}, k=${key.public_key}`, ttl: "86400", urgency: "high" },
         signal: AbortSignal.timeout(10_000),
       }).catch(() => null);
+      let response = await send();
+      if (!response || response.status === 429 || response.status >= 500) response = await send();
       if (response?.ok) return true;
       console.error("push", new URL(endpoint).hostname, response?.status);
       // 앱을 지우거나 알림을 끈 기기다.
       if (response?.status === 404 || response?.status === 410) await this.unsubscribe(endpoint);
       return false;
     }));
-    return sent.filter(Boolean).length;
+    return { devices: devices.length, reached: sent.filter(Boolean).length };
   }
 
   /** 이 기기가 아직 띄우지 않은 알림을 오래된 것부터 준다. 띄웠다고 알려 올 때까지는 다시 불러도 같은 것을 준다. */

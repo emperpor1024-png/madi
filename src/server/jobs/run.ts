@@ -77,9 +77,12 @@ export async function tick(env: Env, now = Date.now()): Promise<void> {
     return fail(env, server, { ...claimed, fails: job.fails }, publicMessage(error), now);
   }
   if (!done) return;
-  const devices = await new Push(env, server, job.user_id).signal().catch((error) => { console.error("signal", error); return 0; });
+  const sent = await new Push(env, server, job.user_id).signal().catch((error) => { console.error("signal", error); return null; });
+  const summary = sent?.reached ? "알림을 보냈습니다."
+    : sent?.devices === 0 ? "대화에 남겼습니다. 알림을 켠 기기가 없습니다."
+    : "대화에 남겼지만 알림은 보내지 못했습니다.";
   await server.update("runs", { id: `eq.${done.run}`, user_id: `eq.${job.user_id}` },
-    { output: { summary: devices ? "알림을 보냈습니다." : "대화에 남겼습니다. 알림을 받은 기기가 없습니다." } }).catch((error) => console.error("run log", error));
+    { output: { summary } }).catch((error) => console.error("run log", error));
 }
 
 const mine = (job: Row) => ({ id: `eq.${job.id}`, user_id: `eq.${job.user_id}` });

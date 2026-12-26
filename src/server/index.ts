@@ -316,8 +316,8 @@ app.post("/push", async (c) => {
   const { endpoint } = await body(c, Endpoint);
   const { push } = services(c);
   await push.subscribe(endpoint, new URL(c.req.url).origin);
-  const devices = await push.alert("알림을 켰습니다", "앞으로 이렇게 알려 드립니다.", null);
-  if (!devices) throw new UserError("시험 알림을 보내지 못했습니다. 잠시 후 다시 해 주세요.", 502);
+  const { reached } = await push.alert("알림을 켰습니다", "앞으로 이렇게 알려 드립니다.", null);
+  if (!reached) throw new UserError("시험 알림을 보내지 못했습니다. 잠시 후 다시 해 주세요.", 502);
   return c.json({ ok: true });
 });
 
