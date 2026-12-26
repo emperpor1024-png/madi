@@ -124,17 +124,6 @@ export class Gate {
     return visible(settled!);
   }
 
-  /**
-   * 사적인 대화에서 한 쓰기의 인자는 끊긴 차례를 다시 시도할 때만 필요하다. 차례가 잘 끝나면 지운다.
-   * 메모와 기억은 원래 자리에 남아 있다.
-   */
-  async forget(chatId: string): Promise<void> {
-    const tools = this.tools.filter((t) => t.level !== "read").map((t) => t.name);
-    await this.server.update("runs", {
-      user_id: `eq.${this.base.userId}`, chat_id: `eq.${chatId}`, tool: `in.(${tools.join(",")})`, status: "neq.running",
-    }, { input: {}, output: null }).catch((error) => console.error("forget", chatId, error));
-  }
-
   private async read(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
     const quiet = isPrivate(tool, ctx);
     const started_at = new Date().toISOString();

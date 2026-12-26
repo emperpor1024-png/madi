@@ -87,6 +87,7 @@ export function fakeServices() {
       "/repos/me/app/issues": [issue, { ...issue, number: 2, title: "PR", state: "closed", pull_request: { merged_at: "x" } }],
       "/repos/me/app/issues/1": issue,
       "/repos/me/app/issues/1/comments": url.searchParams.get("page") === "3" ? [{ user: { login: "you" }, created_at: "x", body: "최근 댓글" }] : [],
+      "/repos/me-gh/app/commits": [{ sha: "1234567890", html_url: "https://github.com/me-gh/app/commit/b", commit: { message: "내 저장소", author: null } }],
       "/repos/me/app/commits": [{ sha: "abcdef1234", html_url: "https://github.com/me/app/commit/a", commit: { message: "고침\n\n자세히", author: { name: "me", date: "x" } } }],
     };
     const found = routes[url.pathname];

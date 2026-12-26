@@ -32,10 +32,15 @@ export interface Llm {
 }
 
 const TIMEOUT_MS = 40_000;
+/** 분당 한도에 걸렸을 때 한 번에, 그리고 한 차례에 모두 합쳐 기다리는 시간 */
+const MAX_WAIT_MS = 20_000;
+const MAX_WAITS_MS = 30_000;
 
 interface Rules {
   /** 요청할 때마다 먼저 부른다. */
   beforeRequest(): Promise<void>;
+  /** 한도가 풀리기를 기다리기 시작할 때 */
+  onWait(): void;
   /** 대화 내용을 다른 AI로 보내도 되는지 */
   maySwitch(): Promise<boolean>;
 }
@@ -43,11 +48,13 @@ interface Rules {
 /**
  * 첫 번째 AI가 응답하지 않거나 한도에 걸리면 다음 AI로 넘어가고, 그 차례가 끝날 때까지 거기에 머문다.
  * 다음 AI가 없거나 넘기지 않기로 했으면 잠깐의 장애일 때만 같은 AI로 한 번 더 해 본다.
+ * 분당 한도라면 AI가 알려 준 시간만큼 기다렸다가 이어 간다.
  */
 export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
   let index = 0;
   let retried = false;
   let stay = true;
+  let waited = 0;
   return {
     current: () => targets[index]!,
     async chat(messages, tools, allowTools) {
@@ -64,6 +71,12 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
           foreign = true;
         } else if (result.transient && stay && !retried) {
           retried = true;
+        } else if (result.waitMs && result.waitMs <= MAX_WAIT_MS && waited + result.waitMs <= MAX_WAITS_MS) {
+          waited += result.waitMs;
+          rules.onWait();
+          // 기다리는 동안 처리 권한이 끝나지 않게 먼저 늘린다.
+          await rules.beforeRequest();
+          await new Promise((done) => setTimeout(done, result.waitMs));
         } else {
           throw explain(result.status);
         }
@@ -74,7 +87,7 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
 
 type Outcome =
   | { reply: Reply }
-  | { status?: number; detail: string; transient: boolean; movable: boolean };
+  | { status?: number; detail: string; transient: boolean; movable: boolean; waitMs?: number };
 
 async function request(target: LlmTarget, messages: LlmMessage[], tools: ToolSpec[], allowTools: boolean): Promise<Outcome> {
   let response: Response;
@@ -94,7 +107,12 @@ async function request(target: LlmTarget, messages: LlmMessage[], tools: ToolSpe
   if (!response.ok) {
     const transient = status >= 500 || text.includes("tool_use_failed");
     // 키 거절은 넘어가지 않는다. 다른 AI가 대신 답하면 키가 잘못된 것을 모르게 된다.
-    return { status, detail: text.slice(0, 500), transient, movable: transient || status === 429 };
+    const seconds = status === 429 ? Number(response.headers.get("retry-after")) : 0;
+    return {
+      status, detail: text.slice(0, 500), transient, movable: transient || status === 429 || status === 413,
+      // 딱 맞춰 보내면 다시 걸릴 수 있어 조금 더 기다린다.
+      ...(seconds > 0 ? { waitMs: seconds * 1000 + 500 } : {}),
+    };
   }
   const message = (JSON.parse(text) as { choices?: { message?: Record<string, unknown> }[] }).choices?.[0]?.message;
   if (!message) return { status: 502, detail: "empty", transient: true, movable: true };
@@ -128,6 +146,7 @@ function keepReplayable(message: Record<string, unknown>): Reply {
 function explain(status?: number): UserError {
   if (status === 401 || status === 403) return new UserError("AI 서비스가 키를 거절했습니다. 설정에서 키를 확인해 주세요.", 502);
   if (status === 429) return new UserError("AI 사용 한도에 걸렸습니다. 잠시 기다리거나 설정에서 다른 AI로 바꿔 주세요.", 429);
+  if (status === 413) return new UserError("이 AI의 무료 한도로 한 번에 보내기에는 내용이 너무 깁니다. 새 대화에서 범위를 좁혀 물어보거나 설정에서 다른 AI로 바꿔 주세요.", 429);
   if (status === 404) return new UserError("이 모델을 쓸 수 없습니다. 설정에서 다른 모델을 골라 주세요.", 502);
   return new UserError("AI 서비스가 응답하지 않습니다. 잠시 후 다시 시도해 주세요.", 502);
 }

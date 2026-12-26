@@ -420,7 +420,7 @@ test("모름으로 마감된 뒤 늦게 끝난 실행은 실제 결과로 바로
   });
   const db = Db.asServer(h.env);
   const gate = new Gate([slow], db, {
-    userId: OWNER.id, db, secret: async () => null, access: async () => ({ token: "", scopes: [] }),
+    userId: OWNER.id, db, secret: async () => null, access: async () => ({ token: "", account: "", scopes: [] }),
   });
   const asked = await gate.request("slow_send", "{}", { chatId, sawOutsideText: false, sawPersonal: false });
   if (asked.kind !== "approval") throw new Error(asked.kind);

@@ -70,6 +70,7 @@ export async function answer(
     let policy = DEFAULT_SETTINGS.switch_ai;
     const llm = createLlm(targets, {
       beforeRequest: () => lease.keep(),
+      onWait: () => emit({ t: "tool", label: "AI 무료 한도가 풀리기를 기다리는 중" }),
       // 멈췄을 때만 읽어 외부 호출을 아낀다.
       async maySwitch() {
         const [row] = await db.select<Settings>("settings", { select: "switch_ai" });
@@ -95,8 +96,12 @@ export async function answer(
   if (taint.outside) meta.outside = true;
   if (taint.personal) meta.personal = true;
   if (!(await lease.renew())) return;
-  // 화면을 닫아도 답은 저장되고, 다시 열면 보인다.
-  const message = await db.insert<Message>("messages", { chat_id: chatId, role: "assistant", content, meta });
-  await Promise.all([lease.release(), taint.personal && !meta.error ? deps.gate.forget(chatId) : undefined]);
+  let message: Message;
+  try {
+    // 화면을 닫아도 답은 저장되고, 다시 열면 보인다. 사적인 대화라면 이때 DB가 실행 기록의 사본도 함께 지운다.
+    message = await db.insert<Message>("messages", { chat_id: chatId, role: "assistant", content, meta });
+  } finally {
+    await lease.release();
+  }
   emit({ t: "message", message });
 }

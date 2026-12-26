@@ -38,6 +38,7 @@ type GithubSecret = { token: string };
 
 export interface Access {
   token: string;
+  account: string;
   scopes: string[];
 }
 
@@ -139,16 +140,16 @@ export class Connections {
       : (await this.server.select<Row>("connections", this.mine(id)))[0];
     if (!row) throw new UserError(`${LABELS[id]}이 연결되어 있지 않습니다. 설정에서 연결해 주세요.`);
     if (row.status === "expired") throw expired(id);
-    if (id === "github") return { token: (await this.open<GithubSecret>(row)).token, scopes: [] };
+    if (id === "github") return { token: (await this.open<GithubSecret>(row)).token, account: row.account, scopes: [] };
 
     const secret = await this.open<GoogleSecret>(row);
-    if (secret.accessUntil - Date.now() > SPARE_MS) return { token: secret.access, scopes: row.scopes };
+    if (secret.accessUntil - Date.now() > SPARE_MS) return { token: secret.access, account: row.account, scopes: row.scopes };
     try {
       const fresh = { ...secret, ...(await refreshAccess(this.env, secret.refresh)) };
       // 그사이 다시 연결했다면 id가 달라 아무것도 바꾸지 않는다.
       await this.server.update("connections", { ...this.mine(id), id: `eq.${row.id}` },
         await seal(this.env, JSON.stringify(fresh), context(row)));
-      return { token: fresh.access, scopes: row.scopes };
+      return { token: fresh.access, account: row.account, scopes: row.scopes };
     } catch (error) {
       if (!(error instanceof ConnectionExpired)) throw error;
       await this.server.update("connections", { ...this.mine(id), id: `eq.${row.id}` }, { status: "expired" });

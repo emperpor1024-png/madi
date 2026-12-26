@@ -2,8 +2,10 @@ import { z } from "zod";
 import { githubGet } from "../connections/github";
 import { defineTool } from "../engine/tool";
 
-const repo = z.string().regex(/^[\w.-]{1,100}\/[\w.-]{1,100}$/).refine((r) => !r.split("/").some((s) => /^\.+$/.test(s)))
-  .describe("주인/이름. 예: octocat/hello");
+const repo = z.string().regex(/^([\w.-]{1,100}\/)?[\w.-]{1,100}$/).refine((r) => !r.split("/").some((s) => /^\.+$/.test(s)))
+  .describe("주인/이름. 사용자 자신의 저장소면 이름만 써도 된다. 예: octocat/hello, hello");
+
+const fullName = (name: string, account: string) => (name.includes("/") ? name : `${account}/${name}`);
 
 interface Repo { full_name: string; description: string | null; private: boolean; pushed_at: string; open_issues_count: number; html_url: string }
 interface Issue {
@@ -17,7 +19,7 @@ const firstLine = (text: string) => text.split("\n")[0]!.slice(0, 200);
 
 export const githubRepos = defineTool({
   name: "github_repos",
-  description: "연결한 GitHub의 저장소를 최근에 바뀐 순서로 본다. 저장소 이름을 모를 때 먼저 쓴다.",
+  description: "연결한 GitHub의 저장소를 최근에 바뀐 순서로 본다. 저장소 이름을 모를 때만 쓴다.",
   label: "GitHub 저장소 보기",
   level: "read",
   needs: "github",
@@ -37,7 +39,7 @@ export const githubRepos = defineTool({
 
 export const githubList = defineTool({
   name: "github_list",
-  description: "저장소의 이슈와 PR, 또는 커밋을 최근 순서로 본다.",
+  description: "저장소의 이슈와 PR 20개, 또는 커밋 10개를 최근 순서로 본다.",
   label: "GitHub 목록 보기",
   level: "read",
   needs: "github",
@@ -46,10 +48,11 @@ export const githubList = defineTool({
     kind: z.enum(["issues", "commits"]).describe("issues에는 PR도 함께 나온다"),
     state: z.enum(["open", "closed", "all"]).default("open").describe("issues에만 쓴다"),
   }),
-  async run({ repo, kind, state }, ctx) {
-    const { token } = await ctx.access("github");
+  async run({ repo: name, kind, state }, ctx) {
+    const { token, account } = await ctx.access("github");
+    const repo = fullName(name, account);
     if (kind === "commits") {
-      const { data } = await githubGet<Commit[]>(token, `/repos/${repo}/commits?per_page=20`);
+      const { data } = await githubGet<Commit[]>(token, `/repos/${repo}/commits?per_page=10`);
       return {
         outsideText: data.length > 0,
         personal: true,
@@ -77,8 +80,8 @@ export const githubRead = defineTool({
   needs: "github",
   input: z.object({ repo, number: z.number().int().positive() }),
   async run({ repo, number }, ctx) {
-    const { token } = await ctx.access("github");
-    const path = `/repos/${repo}/issues/${number}`;
+    const { token, account } = await ctx.access("github");
+    const path = `/repos/${fullName(repo, account)}/issues/${number}`;
     const { data: issue } = await githubGet<Issue>(token, path);
     // 댓글은 오래된 순서로 온다. 마지막 쪽을 봐야 최근 것이 나온다.
     const page = Math.max(1, Math.ceil(issue.comments / 10));

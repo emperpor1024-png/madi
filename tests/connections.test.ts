@@ -201,7 +201,7 @@ test("GitHub은 세분화된 토큰만 받고, 저장소와 이슈와 최근 댓
   expect(saved.text).not.toContain("github_pat_good");
   expect(JSON.parse(saved.text)[1]).toMatchObject({ account: "me-gh", expiresAt: "2027-12-26T08:00:00.000Z" });
 
-  script({ calls: [["github_repos", {}], ["github_list", { repo: "me/app", kind: "issues" }], ["github_list", { repo: "me/app", kind: "commits" }], ["github_read", { repo: "me/app", number: 1 }], ["github_list", { repo: "me/..", kind: "issues" }]] }, { content: "끝" });
+  script({ calls: [["github_repos", {}], ["github_list", { repo: "me/app", kind: "issues" }], ["github_list", { repo: "me/app", kind: "commits" }], ["github_read", { repo: "me/app", number: 1 }], ["github_list", { repo: "me/..", kind: "issues" }], ["github_list", { repo: "app", kind: "commits" }]] }, { content: "끝" });
   await h.say("이슈 봐 줘");
   const results = h.state.llmRequests.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
   expect(results[0].repos[0].repo).toBe("me/app");
@@ -209,6 +209,8 @@ test("GitHub은 세분화된 토큰만 받고, 저장소와 이슈와 최근 댓
   expect(results[2].commits[0]).toMatchObject({ sha: "abcdef1", message: "고침" });
   expect(results[3].recent_comments[0].body).toBe("최근 댓글");
   expect(results[4].error).toContain("인자가 맞지 않습니다");
+  // 이름만 쓰면 연결한 계정의 저장소로 본다.
+  expect(results[5].commits[0].message).toBe("내 저장소");
 });
 
 test("다른 AI로 잇기를 끄면 고른 AI로만 보낸다", async () => {
@@ -354,4 +356,65 @@ test("도구를 부르지 않고 카드만 말하면 한 번 바로잡아 실제
   h.state.llm = () => ({ content: "카드의 승인 버튼을 눌러 주세요." });
   await h.say("승인", id);
   expect(h.state.llmRequests).toHaveLength(1);
+});
+
+test("다른 AI로 넘길 수 없는 대화가 분당 한도에 걸리면 알려 준 시간만큼 기다려 이어 간다", async () => {
+  await connectGoogle();
+  await h.call("PUT", "/providers/gemini/key", { key: LLM_KEY });
+  const limited = (after: string) => new Response("TPM", { status: 429, headers: { "retry-after": after } });
+  const steps = [{ calls: [["read_mail", { id: "mail0001" }]] as [string, object][] }, limited("0.01"), { content: "견적 메일입니다." }];
+  h.state.llmRequests = [];
+  h.state.llm = () => steps.shift()!;
+  const events = await h.say("메일 읽어 줘");
+  expect(events.at(-1).message.content).toBe("견적 메일입니다.");
+  expect(events.some((e) => e.t === "tool" && e.label.includes("기다리는 중"))).toBe(true);
+  expect(new Set(h.state.llmRequests.map((r) => r.model)).size).toBe(1);
+
+  // 오래 기다려야 하면 붙잡아 두지 않고 바로 알린다.
+  h.state.llmRequests = [];
+  h.state.llm = () => limited("600");
+  expect((await h.say("그래서?", events[0].id)).at(-1).message.meta.error).toContain("한도");
+  expect(h.state.llmRequests).toHaveLength(1);
+});
+
+test("끝난 승인에는 실행할 인자가 남지 않는다", async () => {
+  await connectGoogle();
+  const ask = async () => {
+    script({ calls: [["read_mail", { id: "mail0001" }]] }, { calls: [["remember", { kind: "value", key: "견적", value: "30만원" }]] }, { content: "카드에서 확인해 주세요." });
+    return (await h.say("기억해")).find((e) => e.t === "approval").approval.id as string;
+  };
+  const args = async (id: string) => (await h.pool.query("select args from approvals where id = $1", [id])).rows[0].args;
+
+  const done = await ask();
+  expect(await args(done)).toMatchObject({ value: "30만원" });
+  await h.call("POST", `/approvals/${done}/approve`);
+  expect(await args(done)).toEqual({});
+  expect((await h.pool.query("select value from memories")).rows).toEqual([{ value: "30만원" }]);
+
+  const cancelled = await ask();
+  await h.call("POST", `/approvals/${cancelled}/cancel`);
+  expect(await args(cancelled)).toEqual({});
+
+  const expired = await ask();
+  await h.pool.query("update approvals set expires_at = now() - interval '1 second' where id = $1", [expired]);
+  await h.say("다음 일");
+  expect(await args(expired)).toEqual({});
+});
+
+test("실행 기록의 사본을 지우지 못하면 답도 저장되지 않아, 다시 시도할 때 함께 지운다", async () => {
+  await connectGoogle();
+  await h.pool.query(`create function fail_clear() returns trigger language plpgsql as $$ begin
+    if new.input = '{}' and old.input <> '{}' then raise exception 'no'; end if; return new; end $$;
+    create trigger fail_clear before update on runs for each row execute function fail_clear()`);
+  script({ calls: [["read_mail", { id: "mail0001" }]] }, { calls: [["save_note", { content: "견적 30만원" }]] }, { content: "적었습니다." });
+  await h.say("견적 적어 둬").catch(() => undefined);
+  await h.pool.query("drop function fail_clear cascade");
+  const { rows: [chat] } = await h.pool.query("select id from chats");
+  expect((await h.pool.query("select 1 from messages where role = 'assistant'")).rowCount).toBe(0);
+
+  script({ calls: [["read_mail", { id: "mail0001" }]] }, { content: "적었습니다." });
+  await h.call("POST", "/chat", { chatId: chat.id });
+  expect(h.state.llmRequests.at(-1)!.messages[0]!.content).toContain("save_note");
+  expect(await count("notes")).toBe(1);
+  expect(JSON.stringify((await h.pool.query("select * from runs")).rows)).not.toContain("30만원");
 });
