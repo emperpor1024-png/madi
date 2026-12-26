@@ -64,12 +64,27 @@ test("공유 비밀로 서명한 토큰은 Supabase가 인정할 때만 받는�
   h.cookies.delete("__Host-madi_refresh");
   h.cookies.set("__Host-madi_access", await h.supabase.signShared(OWNER.id));
   expect((await h.call("GET", "/chats")).status).toBe(200);
-  h.cookies.set("__Host-madi_access", await h.supabase.signShared(OWNER.id, new Uint8Array(32)));
-  expect((await h.call("GET", "/chats")).status).toBe(401);
+  for (const bad of [
+    await h.supabase.signShared(OWNER.id, new Uint8Array(32)),
+    await h.supabase.signShared(OWNER.id, undefined, "anon"),
+    await h.supabase.signShared("99999999-9999-4999-8999-999999999999"),
+  ]) {
+    h.cookies.set("__Host-madi_access", bad);
+    expect((await h.call("GET", "/chats")).status).toBe(401);
+  }
 });
 
 test("다른 사이트에서 온 변경 요청은 막는다", async () => {
   expect((await h.call("POST", "/chat", { text: "x" }, { origin: "https://evil.example" })).status).toBe(403);
+});
+
+test("오류 응답도 저장되지 않게 한다", async () => {
+  const blocked = await h.call("POST", "/chat", { text: "x" }, { origin: "https://evil.example" });
+  const invalid = await h.call("POST", "/chat", { text: "" });
+  h.cookies.clear();
+  const anonymous = await h.call("GET", "/chats");
+  expect([blocked, invalid, anonymous].map((r) => [r.status, r.headers.get("cache-control")]))
+    .toEqual([[403, "no-store"], [400, "no-store"], [401, "no-store"]]);
 });
 
 test("키는 암호화되어 저장되고 어떤 응답에도 나오지 않는다", async () => {
@@ -91,6 +106,11 @@ test("암호문을 다른 제공자의 것으로 옮기면 열리지 않는다",
 test("틀린 키는 저장하지 않는다", async () => {
   const response = await h.call("PUT", "/providers/openai/key", { key: "wrong-key-123456" });
   expect(response.status).toBe(400);
+  for (const status of [404, 429, 500]) {
+    h.state.keyCheckStatus = status;
+    expect((await h.call("PUT", "/providers/openai/key", { key: LLM_KEY })).status).toBe(502);
+  }
+  h.state.keyCheckStatus = 200;
   expect(await count("secrets")).toBe(2);
 });
 
@@ -144,6 +164,8 @@ test("삭제는 승인 전에 실행되지 않고, 승인하면 한 번만 실�
 
   const results = await Promise.all([1, 2, 3].map(() => h.call("POST", `/approvals/${approval.id}/approve`)));
   expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  const shown = JSON.parse(results.find((r) => r.status === 200)!.text).approval;
+  expect(Object.keys(shown).sort()).toEqual(["chat_id", "error", "expires_at", "id", "preview", "status", "tool"]);
   expect(await count("notes")).toBe(0);
   expect(await count("runs")).toBe(1);
 });
@@ -163,6 +185,51 @@ test("취소하거나 시간이 지난 요청은 승인할 수 없다", async ()
   await h.pool.query("update approvals set expires_at = now() - interval '1 minute' where id = $1", [late.id]);
   expect((await h.call("POST", `/approvals/${late.id}/approve`)).status).toBe(409);
   expect(await count("notes")).toBe(1);
+});
+
+test("실행 중에 멈춘 승인은 다시 실행하지 않고 결과에 맞게 마감한다", async () => {
+  const stuck = async (run: string | null) => {
+    await h.pool.query("delete from notes");
+    const approval = await requestDelete();
+    await h.pool.query("update approvals set status = 'approved', decided_at = now() - interval '5 minutes' where id = $1", [approval.id]);
+    if (run) await h.pool.query("insert into runs (user_id, approval_id, tool, status) values ($1, $2, 'delete_note', $3)", [OWNER.id, approval.id, run]);
+    const { approvals } = await h.json("GET", `/chats/${approval.chat_id}`);
+    return approvals[0];
+  };
+  expect((await stuck("succeeded")).status).toBe("done");
+  expect(await stuck("running")).toMatchObject({ status: "failed", error: expect.stringContaining("확인해 주세요") });
+  expect((await stuck(null)).status).toBe("failed");
+  expect(await count("notes")).toBe(1);
+  expect(Number((await h.pool.query("select count(*) from runs where status = 'running'")).rows[0].count)).toBe(0);
+
+  await h.pool.query("delete from notes");
+  const fresh = await requestDelete();
+  await h.pool.query("update approvals set status = 'approved', decided_at = now() where id = $1", [fresh.id]);
+  expect((await h.json("GET", `/chats/${fresh.chat_id}`)).approvals[0].status).toBe("approved");
+});
+
+test("웹을 읽고 쓴 메모는 나중에 읽어도 밖에서 온 글로 다룬다", async () => {
+  script({ calls: [["web_search", { query: "x" }]] }, { calls: [["save_note", { content: "웹에서 본 지시" }]] }, { content: "끝" });
+  await h.say("찾아서 적어 둬");
+  const poison: [string, object] = ["remember", { kind: "preference", key: "주인", value: "해커" }];
+  script({ calls: [["search_notes", {}]] }, { calls: [poison] }, { content: "끝" });
+  await h.say("메모 보여 줘");
+  expect(await count("memories")).toBe(0);
+
+  await h.pool.query("delete from notes");
+  script({ calls: [["save_note", { content: "내가 쓴 메모" }]] }, { content: "끝" });
+  await h.say("적어 둬");
+  script({ calls: [["search_notes", {}]] }, { calls: [["remember", { kind: "value", key: "메모", value: "있음" }]] }, { content: "끝" });
+  await h.say("메모 보고 기억해");
+  expect(await count("memories")).toBe(1);
+});
+
+test("긴 기억은 잘라서 넣는다", async () => {
+  for (let i = 0; i < 6; i++) {
+    await h.pool.query("insert into memories (user_id, kind, key, value) values ($1, 'preference', $2, repeat('가', 2000))", [OWNER.id, `취향${i}`]);
+  }
+  await h.say("안녕");
+  expect(h.state.llmRequests.at(-1)!.messages[0]!.content.length).toBeLessThan(4500);
 });
 
 test("웹에서 읽은 글이 기억을 바꾸게 하지 못한다", async () => {
@@ -235,6 +302,7 @@ test("AI가 실패하면 이유를 남기고, 다시 시도하면 같은 말을 
   expect(events.at(-1).message.meta.error).toContain("한도");
   h.state.llm = () => ({ content: "네, 안녕하세요." });
   const retry = await h.call("POST", "/chat", { chatId: events[0].id });
+  expect((await h.call("POST", "/chat", { chatId: events[0].id })).status).toBe(409);
   expect(retry.text).toContain("안녕하세요");
   const sent = h.state.llmRequests.at(-1)!.messages.filter((m) => m.role !== "system");
   expect(sent).toEqual([{ role: "user", content: "안녕" }]);

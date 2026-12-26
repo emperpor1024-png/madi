@@ -97,9 +97,11 @@ async function checkKey(base: string, kind: "llm" | "search", key: string) {
     signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   if (!response) throw new UserError("키를 확인하지 못했습니다. 잠시 후 다시 해 주세요.", 502);
-  if (response.status >= 500) throw new UserError("서비스가 응답하지 않아 키를 확인하지 못했습니다. 잠시 후 다시 해 주세요.", 502);
+  if (response.ok) return;
+  if (response.status === 429 || response.status >= 500) throw new UserError("서비스가 응답하지 않아 키를 확인하지 못했습니다. 잠시 후 다시 해 주세요.", 502);
   // Gemini는 잘못된 키에 400을 돌려준다.
   if ([400, 401, 403].includes(response.status)) {
     throw new UserError("서비스가 이 키를 거절했습니다. 빠진 글자가 없는지 확인해 주세요.");
   }
+  throw new UserError(`키를 확인하지 못했습니다. (응답 ${response.status})`, 502);
 }

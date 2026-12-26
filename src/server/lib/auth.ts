@@ -68,7 +68,11 @@ async function askSupabase(env: Env, token: string) {
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error("token rejected");
-  return { payload: decodeJwt(token) };
+  const user = (await response.json()) as { id?: string };
+  const payload = decodeJwt(token);
+  if (payload.sub !== user.id || payload.iss !== `${env.SUPABASE_URL}/auth/v1`
+    || payload.aud !== "authenticated" || payload.role !== "authenticated") throw new Error("token mismatch");
+  return { payload };
 }
 
 async function verify(env: Env, token: string): Promise<{ userId: string; exp: number } | null> {

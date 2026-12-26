@@ -11,7 +11,6 @@ export const webSearch = defineTool({
   description: "웹에서 최신 정보를 찾는다. 사실, 뉴스, 가격, 일정처럼 바뀔 수 있는 내용은 이 도구로 확인한다.",
   label: "웹 검색",
   level: "read",
-  returnsOutsideText: true,
   input: z.object({
     query: z.string().min(1).max(300).describe("검색어"),
     recent: z.boolean().optional().describe("최근 소식만 찾을 때 true"),
@@ -29,8 +28,9 @@ export const webSearch = defineTool({
     if ([429, 432, 433].includes(response.status)) throw new UserError("이번 달 검색 한도를 다 썼거나 요청이 너무 잦습니다.");
     if (!response.ok) throw new UserError("검색 서비스가 응답하지 않습니다.");
 
-    const results = ((await response.json()) as SearchResponse).results ?? [];
+    const results = (((await response.json()) as SearchResponse).results ?? []).filter((r) => /^https?:\/\//i.test(r.url) && URL.canParse(r.url));
     return {
+      outsideText: true,
       data: { results: results.map(({ title, url, content }) => ({ title, url, content: content.slice(0, 1500) })) },
       summary: `"${query}" 검색 결과 ${results.length}건`,
       sources: results.map(({ title, url }) => ({ title, url })),

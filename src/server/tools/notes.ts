@@ -1,20 +1,24 @@
 import { z } from "zod";
-import type { Note } from "../../shared/types";
+import type { Note as NoteView } from "../../shared/types";
 import { defineTool, type ToolContext } from "../engine/tool";
 import { UserError } from "../lib/errors";
+
+type Note = NoteView & { outside: boolean };
 
 export const saveNote = defineTool({
   name: "save_note",
   description: "사용자의 메모를 저장한다. 사용자가 적어 두라고 하거나 정리한 결과를 남겨 달라고 할 때 쓴다.",
   label: "메모 저장",
   level: "own",
+  // "찾아서 적어 둬"가 되어야 하므로 막지 않고, 대신 어디서 온 글인지 남긴다.
+  afterOutsideText: "allow",
   input: z.object({
     content: z.string().min(1).max(20000).describe("메모 내용. 나중에 이것만 봐도 알 수 있게 쓴다."),
     tags: z.array(z.string().max(30)).max(5).default([]).describe("찾기 쉬운 짧은 분류"),
   }),
   async run({ content, tags }, ctx) {
-    const note = await ctx.db.insert<Note>("notes", { content, tags });
-    return { data: { saved: true, id: note.id }, summary: "메모를 저장했습니다." };
+    const note = await ctx.db.insert<Note>("notes", { content, tags, outside: ctx.sawOutsideText });
+    return { outsideText: false, data: { saved: true, id: note.id }, summary: "메모를 저장했습니다." };
   },
 });
 
@@ -29,6 +33,7 @@ export const searchNotes = defineTool({
       ? await ctx.db.rpc<Note>("search_notes", { q: query })
       : await ctx.db.select<Note>("notes", { order: "created_at.desc", limit: 10 });
     return {
+      outsideText: notes.some((n) => n.outside),
       data: { notes: notes.map(({ id, content, tags, created_at }) => ({ id, content: content.slice(0, 1500), tags, created_at })) },
       summary: `메모 ${notes.length}건을 찾았습니다.`,
     };
@@ -61,6 +66,6 @@ export const deleteNote = defineTool({
   async run({ id }, ctx) {
     await findNote(id, ctx);
     await ctx.db.delete("notes", { id: `eq.${id}` });
-    return { data: { deleted: true }, summary: "메모를 지웠습니다." };
+    return { outsideText: false, data: { deleted: true }, summary: "메모를 지웠습니다." };
   },
 });

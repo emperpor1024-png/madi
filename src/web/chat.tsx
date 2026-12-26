@@ -166,16 +166,18 @@ export function ChatView({ chatId }: { chatId?: string }) {
   );
 }
 
+const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "");
+
 function Trace({ message }: { message: Message }) {
   const tools = message.meta.tools ?? [];
-  const sources = [...new Map(tools.flatMap((t) => t.sources ?? []).map((s) => [s.url, s])).values()];
+  const sources = [...new Map(tools.flatMap((t) => t.sources ?? []).filter((s) => /^https?:/i.test(s.url)).map((s) => [s.url, s])).values()];
   if (!tools.length) return null;
   return (
     <details class="trace">
       <summary>{[...new Set(tools.map((t) => (t.ok ? t.label : `${t.label} 실패`)))].join(", ")}</summary>
       {sources.length > 0 && (
         <ul>{sources.map((s) => (
-          <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a><span>{new URL(s.url).hostname}</span></li>
+          <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a><span>{hostOf(s.url)}</span></li>
         ))}</ul>
       )}
     </details>

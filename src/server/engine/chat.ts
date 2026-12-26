@@ -22,6 +22,10 @@ interface Deps {
 export async function openTurn(db: Db, input: { chatId?: string; text?: string }): Promise<string> {
   if (!input.text) {
     if (!input.chatId) throw new UserError("보낼 내용이 없습니다.");
+    const [last] = await db.select<Message>("messages", {
+      select: "role,meta", chat_id: `eq.${input.chatId}`, order: "id.desc", limit: 1,
+    });
+    if (!last || (last.role === "assistant" && !last.meta.error)) throw new UserError("이미 답한 말입니다.", 409);
     return input.chatId;
   }
   let chatId = input.chatId;

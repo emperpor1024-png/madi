@@ -5,7 +5,7 @@ export const URL_BASE = "https://test.supabase.co";
 export const PUBLISHABLE = "sb_publishable_test";
 export const SECRET = "sb_secret_test";
 
-const OPERATORS: Record<string, string> = { eq: "=", neq: "<>", gt: ">" };
+const OPERATORS: Record<string, string> = { eq: "=", neq: "<>", gt: ">", lt: "<" };
 const ident = (name: string) => {
   if (!/^[a-z_]+$/.test(name)) throw new Error(`bad identifier ${name}`);
   return `"${name}"`;
@@ -23,8 +23,8 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
       .setIssuer(`${URL_BASE}/auth/v1`).setAudience("authenticated").setIssuedAt()
       .setExpirationTime(Math.floor(Date.now() / 1000) + seconds).sign(privateKey);
 
-  const signShared = (sub: string, key = sharedSecret) =>
-    new SignJWT({ role: "authenticated" }).setProtectedHeader({ alg: "HS256" }).setSubject(sub)
+  const signShared = (sub: string, key = sharedSecret, role = "authenticated") =>
+    new SignJWT({ role }).setIssuer(`${URL_BASE}/auth/v1`).setProtectedHeader({ alg: "HS256" }).setSubject(sub)
       .setAudience("authenticated").setExpirationTime("1h").sign(key);
 
   async function auth(request: Request, url: URL): Promise<Response> {
@@ -33,7 +33,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
     if (url.pathname.endsWith("/user")) {
       const token = request.headers.get("authorization")!.replace("Bearer ", "");
       const valid = await jwtVerify(token, sharedSecret).then(() => true, () => false);
-      return Response.json({}, { status: valid ? 200 : 403 });
+      return Response.json({ id: account.id }, { status: valid ? 200 : 403 });
     }
     const body = (await request.json()) as Record<string, string>;
     const ok = url.searchParams.get("grant_type") === "password"

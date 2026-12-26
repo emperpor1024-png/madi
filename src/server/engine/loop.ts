@@ -55,16 +55,14 @@ export async function runTurn(turn: Turn): Promise<string> {
         respond({ error: "이번 요청에서 쓸 수 있는 도구 횟수를 넘었습니다." });
         continue;
       }
-      if (tool?.blockedAfterOutsideText && sawOutsideText) {
-        respond({ error: "웹에서 읽은 내용이 섞인 요청에서는 기억을 바꿀 수 없습니다. 사용자에게 따로 말해 달라고 하세요." });
-        continue;
-      }
       if (tool) turn.onTool(tool.label);
 
-      const outcome = await turn.gate.request(call.function.name, call.function.arguments, turn.chatId);
+      const outcome = await turn.gate.request(call.function.name, call.function.arguments, {
+        chatId: turn.chatId, sawOutsideText,
+      });
       const label = tool?.label ?? call.function.name;
       if (outcome.kind === "result") {
-        sawOutsideText ||= !!tool?.returnsOutsideText;
+        sawOutsideText ||= outcome.result.outsideText;
         traces.push({ tool: call.function.name, label, ok: true, sources: outcome.result.sources });
         respond(outcome.result.data);
       } else if (outcome.kind === "approval") {

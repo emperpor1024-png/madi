@@ -13,6 +13,7 @@ import { TOOLS } from "./tools";
 const app = new Hono<App>().basePath("/api");
 
 app.use(async (c, next) => {
+  c.header("cache-control", "no-store");
   // 다른 사이트에서 보낸 변경 요청을 막는다. 쿠키의 SameSite=Strict와 함께 두 겹이다.
   if (!["GET", "HEAD"].includes(c.req.method) && c.req.header("origin") !== new URL(c.req.url).origin) {
     throw new UserError("허용되지 않은 요청입니다.", 403);
@@ -22,7 +23,6 @@ app.use(async (c, next) => {
     throw new UserError(`서버 설정이 끝나지 않았습니다. Cloudflare의 madi 설정에 ${missing.join(", ")} 값을 넣어 주세요.`, 503);
   }
   await next();
-  c.header("cache-control", "no-store");
 });
 
 app.onError((error, c) => {
@@ -74,7 +74,7 @@ app.get("/chats", async (c) =>
   })));
 
 app.get("/chats/:id", async (c) => {
-  const { db } = services(c);
+  const { db, gate } = services(c);
   const chat = `eq.${id(c)}`;
   const [messages, approvals] = await Promise.all([
     db.select<Message>("messages", {
@@ -84,7 +84,7 @@ app.get("/chats/:id", async (c) => {
       select: "id,chat_id,tool,preview,status,error,expires_at", chat_id: chat, order: "created_at.desc", limit: 100,
     }),
   ]);
-  return c.json({ messages: messages.reverse(), approvals });
+  return c.json({ messages: messages.reverse(), approvals: await gate.closeStuck(approvals) });
 });
 
 app.post("/chat", async (c) => {
@@ -135,7 +135,7 @@ app.post("/approvals/:id/cancel", async (c) => {
 });
 
 app.get("/notes", async (c) =>
-  c.json(await services(c).db.select<Note>("notes", { order: "created_at.desc", limit: 200 })));
+  c.json(await services(c).db.select<Note>("notes", { select: "id,content,tags,created_at", order: "created_at.desc", limit: 200 })));
 
 app.get("/memories", async (c) =>
   c.json(await services(c).db.select<Memory>("memories", {

@@ -9,7 +9,7 @@ export const remember = defineTool({
     "같은 kind와 key로 다시 저장하면 새 값으로 바뀐다. 한 번 쓰고 말 내용은 기억하지 않는다.",
   label: "기억",
   level: "own",
-  blockedAfterOutsideText: true,
+  afterOutsideText: "block",
   input: z.object({
     kind: z.enum(MEMORY_KINDS).describe("preference 취향, value 자주 쓰는 값, task 진행 중인 일, done 끝낸 일"),
     key: z.string().min(1).max(200).describe("짧은 이름. 예: 커피, 회사 주소"),
@@ -18,6 +18,6 @@ export const remember = defineTool({
   async run(memory, ctx) {
     await ctx.db.insert("memories", { ...memory, status: "active", updated_at: new Date().toISOString() },
       "user_id,kind,key");
-    return { data: { remembered: true }, summary: "기억했습니다." };
+    return { outsideText: false, data: { remembered: true }, summary: "기억했습니다." };
   },
 });
