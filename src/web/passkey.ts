@@ -25,7 +25,7 @@ export const canUsePasskey = "PublicKeyCredential" in window;
 export const onIPhone = /iPhone/.test(navigator.userAgent);
 
 /** 취소한 것과 이미 등록한 것은 브라우저가 이름으로만 알려 준다. */
-async function ask(work: () => Promise<Credential | null>): Promise<PublicKeyCredential> {
+async function ask(work: () => Promise<Credential | null>, failed: string): Promise<PublicKeyCredential> {
   try {
     const credential = await work();
     if (credential) return credential as PublicKeyCredential;
@@ -34,7 +34,7 @@ async function ask(work: () => Promise<Credential | null>): Promise<PublicKeyCre
     if (name === "InvalidStateError") throw new Error("이미 등록한 기기입니다.");
     if (name !== "NotAllowedError" && name !== "AbortError") throw new Error("이 기기에서는 쓸 수 없습니다.");
   }
-  throw new Error("취소했거나 등록한 기기가 아닙니다.");
+  throw new Error(failed);
 }
 
 const common = (credential: PublicKeyCredential) => ({
@@ -50,7 +50,7 @@ export async function signInWithPasskey() {
   const { challenge_id, options } = await api.startPasskeyLogin();
   const credential = await ask(() => navigator.credentials.get({
     publicKey: { ...options, challenge: toBytes(options.challenge), allowCredentials: listed(options.allowCredentials) },
-  }));
+  }), "취소했거나 아직 등록하지 않은 기기입니다. 처음이면 비밀번호로 로그인한 뒤 설정에서 등록해 주세요.");
   const response = credential.response as AuthenticatorAssertionResponse;
   await api.passkeyLogin({
     challenge_id,
@@ -75,7 +75,7 @@ export async function registerPasskey() {
       user: { ...options.user, id: toBytes(options.user.id) },
       excludeCredentials: listed(options.excludeCredentials),
     } as unknown as PublicKeyCredentialCreationOptions,
-  }));
+  }), "등록을 취소했습니다.");
   const response = credential.response as AuthenticatorAttestationResponse;
   return api.addPasskey({
     challenge_id,
