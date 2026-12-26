@@ -77,7 +77,7 @@ export async function answer(
         policy = (row ?? DEFAULT_SETTINGS).switch_ai;
         return policy === "always" || (policy === "public" && !taint.personal);
       },
-    }, spoken);
+    }, { quick: spoken, attended: true });
     content = withoutTag(await runTurn({
       llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId,
       keepLease: () => lease.keep(),

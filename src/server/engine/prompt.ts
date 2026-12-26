@@ -8,7 +8,7 @@ const SERVICES: [ConnectionId, string][] = [["google", "Gmail과 Google 캘린�
  */
 export function withClock(text: string, spoken = false, now = new Date()): string {
   const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "full", timeStyle: "short" }).format(now);
-  return `${text}\n\n[지금은 서울 시각 ${clock}]${spoken ? "\n[말로 물었고 답을 소리로 읽어 준다. 표나 목록, 주소 없이 차분하고 정중하게 두세 문장으로 답한다]" : ""}`;
+  return `${text}\n\n[지금은 서울 시각 ${clock}]${spoken ? "\n[말로 물었고 답을 소리로 읽어 준다. 표나 목록, 주소 없이 여유 있고 격식 있는 집사처럼 차분하게 두세 문장으로 답한다]" : ""}`;
 }
 
 /** 앱이 말 끝에 붙인 꼬리표를 흉내 내 답에도 붙이는 모델이 있다. */

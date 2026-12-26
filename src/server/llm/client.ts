@@ -35,6 +35,9 @@ const TIMEOUT_MS = 40_000;
 /** 분당 한도에 걸렸을 때 한 차례에 모두 합쳐 기다리는 시간 */
 const MAX_WAIT_MS = 30_000;
 
+const SHORT_WAIT_MS = 1_000;
+const SPARE: Record<string, string> = { "openai/gpt-oss-120b": "openai/gpt-oss-20b" };
+
 interface Rules {
   /** 요청할 때마다 먼저 부른다. */
   beforeRequest(): Promise<void>;
@@ -49,25 +52,30 @@ interface Rules {
  * 다음 AI가 없거나 넘기지 않기로 했으면 잠깐의 장애일 때만 같은 AI로 한 번 더 해 본다.
  * 분당 한도라면 넘어가기 전에 AI가 알려 준 시간만큼 기다려 본다. 넘어간 AI는 메일, 일정, GitHub을 읽지 못하기 때문이다.
  */
-export function createLlm(targets: LlmTarget[], rules: Rules, quick = false): Llm {
+export function createLlm(targets: LlmTarget[], rules: Rules, { quick = false, attended = false } = {}): Llm {
   let index = 0;
   let retried = false;
   let stay = true;
   let waited = 0;
   let shrunk = false;
+  /** 같은 AI의 다른 모델로 옮겼으면 그 이름 */
+  let spare: string | undefined;
   return {
     current: () => targets[index]!,
     async chat(messages, tools, allowTools) {
       let foreign = index > 0;
       for (;;) {
         await rules.beforeRequest();
-        const target = targets[index]!;
+        const target = { ...targets[index]!, ...(spare ? { model: spare } : {}) };
         const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools, quick);
         if ("reply" in result) return result.reply;
         console.error("llm", target.model, result.status, result.detail);
         if (result.status === 413 && !shrunk) {
           shrunk = true;
           shrink(messages);
+        } else if (attended && !spare && SPARE[target.model] && result.waitMs && result.waitMs > SHORT_WAIT_MS) {
+          // 한도는 모델마다 따로 센다. 사람이 기다리는 중이면 기다리지 않고 같은 AI의 작은 모델로 바로 답한다.
+          spare = SPARE[target.model];
         } else if (result.waitMs && waited + result.waitMs <= MAX_WAIT_MS) {
           waited += result.waitMs;
           rules.onWait();
@@ -76,6 +84,7 @@ export function createLlm(targets: LlmTarget[], rules: Rules, quick = false): Ll
           await new Promise((done) => setTimeout(done, result.waitMs));
         } else if (result.movable && index < targets.length - 1 && (await rules.maySwitch())) {
           stay = false;
+          spare = undefined;
           index++;
           foreign = true;
         } else if (result.transient && stay && !retried) {

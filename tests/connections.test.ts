@@ -374,7 +374,8 @@ test("다른 AI로 넘길 수 없는 대화가 분당 한도에 걸리면 알려
   h.state.llmRequests = [];
   h.state.llm = () => limited("600");
   expect((await h.say("그래서?", events[0].id)).at(-1).message.meta.error).toContain("한도");
-  expect(h.state.llmRequests).toHaveLength(1);
+  // 작은 모델까지 해 보고 그만둔다.
+  expect(h.state.llmRequests).toHaveLength(2);
 });
 
 test("읽어 온 제목에 카드나 승인이라는 말이 있어도 맞는 답을 다시 시키지 않는다", async () => {

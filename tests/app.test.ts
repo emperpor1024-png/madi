@@ -634,3 +634,16 @@ test("답의 꼬리표만 지우고 본문의 괄호는 둔다", () => {
   expect(withoutTag("좋습니다. [2026-12-27 03:10][voice]")).toBe("좋습니다.");
   for (const text of ["할 일 [급함]", "[2026-12-27] 회의가 있습니다.", "[문서](https://x.y)"]) expect(withoutTag(text)).toBe(text);
 });
+
+test("1분 한도에 걸리면 기다리지 않고 같은 AI의 작은 모델로 바로 답한다", async () => {
+  const models: string[] = [];
+  h.state.llm = (body) => {
+    models.push((body as unknown as { model: string }).model);
+    return models.length === 1 ? new Response("TPM", { status: 429, headers: { "retry-after": "20" } }) : { content: "맑습니다." };
+  };
+  const started = Date.now();
+  const { text } = await h.call("POST", "/chat", { text: "날씨 어때?", requestId: crypto.randomUUID() });
+  expect(text).toContain("맑습니다.");
+  expect(models).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+  expect(Date.now() - started).toBeLessThan(5_000);
+});
