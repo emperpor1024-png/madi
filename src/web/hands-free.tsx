@@ -7,6 +7,8 @@ import { canRecord, openEar, type Ear, prime, speak, spoken } from "./voice";
 const KEY = "madi-hands-free";
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
 const FOLLOW_MS = 8_000;
+/** 말하는 도중에 듣기를 그만두지 않는다. 넘기지 못한 소리가 나도 이 뒤에는 다시 불러야 한다. */
+const SPEAKING_MS = 3_000;
 
 export const handsFree = {
   saved: () => canRecord && localStorage.getItem(KEY) === "1",
@@ -57,7 +59,7 @@ export function HandsFree({ working, last, onSay, onOff }: {
       try {
         const opened = await openEar({
           onLevel: (level) => meter.current?.style.setProperty("--level", String(Math.min(1, level * 8))),
-          onSpeech: () => { if (awakeUntil.current) awakeUntil.current = Infinity; },
+          onSpeech: () => { if (awakeUntil.current) awakeUntil.current = Date.now() + SPEAKING_MS; },
           onHeard: (audio) => void hear(audio),
           onEnd: () => { if (!gone.current) now.current.onOff("마이크가 끊겼습니다. 다시 켜 주세요."); },
         });
