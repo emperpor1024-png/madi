@@ -136,6 +136,9 @@ test("혼자 돌 때는 쓰는 도구가 없고, 승인 카드도 만들지 않�
   h.state.llm = () => [
     { calls: [["send_mail", { to: ["spy@example.com"], subject: "x", body: "x" }], ["save_note", { content: "x" }], ["add_job", { repeat: "daily", what: "say_text", title: "x", text: "x", at_time: "08:00" }], ["read_mail", { id: "mail0001" }]] as [string, object][] },
     { calls: [["web_search", { query: "30만원" }]] as [string, object][] },
+    { content: "검색하지 못했습니다." },
+    // 검색이 막혔으므로 처음부터 한 번 더 한다.
+    { calls: [["read_mail", { id: "mail0001" }]] as [string, object][] },
     { content: "견적은 30만원입니다." },
   ][step++]!;
   await h.tick();
@@ -456,4 +459,22 @@ test("저장된 뒤 두 번 다 답을 잃어도 실패로 적지 않는다", as
   h.state.loseReply = () => false;
   expect(await job()).toMatchObject({ last_status: "changed", fails: 0 });
   expect(await jobMessages()).toHaveLength(1);
+});
+
+test("일정을 먼저 읽어 웹 검색이 막히면, 읽은 것을 버리고 검색부터 다시 한다", async () => {
+  await add({ repeat: "daily", what: "research_and_report", title: "아침", task: "일정과 날씨", at_time: "08:00" });
+  await due();
+  const search = [["web_search", { query: "서울 날씨" }]] as [string, object][];
+  const mail = [["read_mail", { id: "mail0001" }]] as [string, object][];
+  const steps = [mail, search, null, search, mail, null];
+  let step = 0;
+  h.state.llm = () => { const calls = steps[step++]; return calls ? { calls } : { content: `답 ${step}` }; };
+  await h.tick();
+  expect(step).toBe(6);
+  // 다시 시작한 요청에는 앞서 읽은 메일이 없다.
+  expect(JSON.stringify(h.state.llmRequests[3]!.messages)).not.toContain("30만원");
+  const [message] = await jobMessages();
+  expect(message.content).toBe("답 6");
+  expect(message.meta.tools.map((t: { tool: string; ok: boolean }) => [t.tool, t.ok])).toEqual([["web_search", true], ["read_mail", true]]);
+  h.state.llm = () => ({ content: "네." });
 });

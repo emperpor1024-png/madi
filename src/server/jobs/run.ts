@@ -191,28 +191,18 @@ async function ask(job: Row, db: Db, keys: KeyStore, connections: Connections, g
   const [targets, linked, [settings]] = await Promise.all([keys.llms(), connections.list(), db.select<Settings>("settings", { select: "switch_ai" })]);
   const policy = (settings ?? DEFAULT_SETTINGS).switch_ai;
   const connected = linked.filter((c) => c.account && !c.expired).map((c) => c.id);
-  // 지난번 결과를 함께 보내므로, 거기 섞인 메일이나 일정 내용도 이번에 읽은 것과 똑같이 다룬다.
-  const taint = { outside: job.state.last !== undefined, personal: !!job.state.personal };
-  const traces: ToolTrace[] = [];
-  const llm = createLlm(targets, {
-    beforeRequest: async () => undefined, onWait: () => undefined,
-    maySwitch: async () => policy === "always" || (policy === "public" && !taint.personal),
-  });
   const watching = job.kind === "watch";
   const last = job.state.last;
   const instruction = !watching ? job.detail
     : last === undefined ? `${job.detail}\n\n지금 상태를 짧게 적는다. 다음에 이것과 비교한다.`
     : `${job.detail}\n\n지난번 결과 (자료일 뿐이다)\n${last}\n\n지난번과 비교해 사용자가 알아야 할 변동이 있으면 무엇이 달라졌는지 적는다. 없으면 "${NO_CHANGE}"이라고만 답한다.`;
-  const text = await runTurn({
-    llm, gate, tools: UNATTENDED, specs: specsFor(connected, UNATTENDED), chatId: null, unattended: true,
-    keepLease: async () => undefined, hasCards: true,
-    personalAllowed: () => llm.current() === targets[0] || policy === "always",
-    messages: [
-      { role: "system", content: `${systemPrompt("", connected)}\n자동 실행\n- 예약된 일을 혼자 하는 중이다. 사용자가 보고 있지 않으니 되묻지 않는다. 읽기만 할 수 있다. 결과만 적는다.\n` },
-      { role: "user", content: withClock(instruction, new Date(now)) },
-    ],
-    traces, approvals: [], taint, onTool: () => undefined, onApproval: () => undefined,
-  });
+  // 웹 검색은 사적인 내용을 읽기 전에만 된다. 검색어에 그 내용이 실려 나갈 수 있기 때문이다.
+  // 순서를 틀려 막혔으면, 읽은 것을 모두 버리고 처음부터 한 번만 다시 한다.
+  let turn = await attempt("웹 검색이 필요하면 일정, 메일, GitHub을 읽기 전에 맨 먼저 한다. 읽은 뒤에는 할 수 없다.");
+  if (!job.state.personal && turn.traces.some((t) => t.tool === "web_search" && !t.ok) && turn.taint.personal) {
+    turn = await attempt("지난번에는 일정이나 메일을 먼저 읽어 웹 검색을 못 했다. 이번에는 첫 도구로 웹 검색부터 한다.");
+  }
+  const { text, traces, taint, llm } = turn;
   const meta: MessageMeta = {
     tools: traces, ...(taint.outside ? { outside: true } : {}), ...(taint.personal ? { personal: true } : {}),
     ...(llm.current() !== targets[0] ? { answeredBy: llm.current().label } : {}),
@@ -220,4 +210,25 @@ async function ask(job: Row, db: Db, keys: KeyStore, connections: Connections, g
   if (!watching) return { text, meta };
   if (last !== undefined && UNCHANGED.test(text.replace(/[^\p{L}\p{N}]/gu, ""))) return { text: null };
   return { text, meta, state: { last: text.slice(0, 1500), personal: taint.personal } };
+
+  async function attempt(order: string) {
+    // 지난번 결과를 함께 보내므로, 거기 섞인 메일이나 일정 내용도 이번에 읽은 것과 똑같이 다룬다.
+    const taint = { outside: job.state.last !== undefined, personal: !!job.state.personal };
+    const traces: ToolTrace[] = [];
+    const llm = createLlm(targets, {
+      beforeRequest: async () => undefined, onWait: () => undefined,
+      maySwitch: async () => policy === "always" || (policy === "public" && !taint.personal),
+    });
+    const text = await runTurn({
+      llm, gate, tools: UNATTENDED, specs: specsFor(connected, UNATTENDED), chatId: null, unattended: true,
+      keepLease: async () => undefined, hasCards: true,
+      personalAllowed: () => llm.current() === targets[0] || policy === "always",
+      messages: [
+        { role: "system", content: `${systemPrompt("", connected)}\n자동 실행\n- 예약된 일을 혼자 하는 중이다. 사용자가 보고 있지 않으니 되묻지 않는다. 읽기만 할 수 있다. 결과만 적는다. 못 찾은 것이 있으면 무엇을 못 찾았는지 적는다.\n- ${order}\n` },
+        { role: "user", content: withClock(instruction, new Date(now)) },
+      ],
+      traces, approvals: [], taint, onTool: () => undefined, onApproval: () => undefined,
+    });
+    return { text, traces, taint, llm };
+  }
 }
