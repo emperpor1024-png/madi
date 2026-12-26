@@ -538,3 +538,22 @@ test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고,
     passkeys.list = [];
   }
 });
+
+test("녹음을 글로 바꾸고, 소리가 아니거나 너무 크거나 키가 없으면 보내지 않는다", async () => {
+  const say = (audio: Blob, type = "audio/mp4") => h.call("POST", "/voice", audio, { "content-type": type });
+  const sound = new Blob([new Uint8Array(1000)]);
+  expect((await say(sound)).text).toBe('{"text":"내일 날씨 알려 줘"}');
+  const file = h.state.heard!.get("file") as File;
+  expect([file.name, file.size, h.state.heard!.get("language")]).toEqual(["voice.m4a", 1000, "ko"]);
+  expect(await count("runs") + await count("messages")).toBe(0);
+
+  h.state.heard = null;
+  expect((await say(sound, "text/html")).status).toBe(400);
+  expect((await say(new Blob([]))).status).toBe(400);
+  expect((await say(new Blob([new Uint8Array(5_000_001)]))).status).toBe(400);
+  await h.call("DELETE", "/providers/groq/key");
+  expect((await say(sound)).text).toContain("Groq이나 OpenAI 키");
+  h.cookies.clear();
+  expect((await say(sound)).status).toBe(401);
+  expect(h.state.heard).toBeNull();
+});

@@ -1,7 +1,7 @@
 import { importJWK, jwtVerify } from "jose";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { nextRun, scheduleText } from "../src/server/jobs/schedule";
-import type { JobView } from "../src/shared/types";
+import type { JobView, Run } from "../src/shared/types";
 import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
 
 let h: Awaited<ReturnType<typeof startHarness>>;
@@ -143,7 +143,7 @@ test("혼자 돌 때는 쓰는 도구가 없고, 승인 카드도 만들지 않�
   ][step++]!;
   await h.tick();
   const offered = h.state.llmRequests[0]!.tools.map((t) => t.function.name);
-  expect(offered).toEqual(["web_search", "search_mail", "read_mail", "list_events", "github_repos", "github_list", "github_read"]);
+  expect(offered).toEqual(["web_search", "list_todos", "search_mail", "read_mail", "list_events", "github_repos", "github_list", "github_read"]);
   expect(h.services.sent).toHaveLength(0);
   for (const table of ["notes", "approvals"]) expect((await h.pool.query(`select 1 from ${table}`)).rows).toHaveLength(0);
   expect((await h.pool.query("select 1 from jobs")).rows).toHaveLength(1);
@@ -413,7 +413,7 @@ test("같은 때 시작한 다른 작업의 기록이 돌아와도 거기에 적
   };
   // 재호출이 찾을 기록보다 먼저 잡히도록 같은 시각의 다른 기록을 끼워 넣는다.
   await h.pool.query(`create or replace function public.test_twin() returns trigger language plpgsql as $$ begin
-    if new.tool = 'job_remind' and new.input = '{}' and pg_trigger_depth() = 1 then
+    if new.tool = 'job_remind' and not new.input ? 'twin' and pg_trigger_depth() = 1 then
       insert into public.runs (user_id, chat_id, tool, input, status, output, started_at)
         select new.user_id, id, 'job_remind', '{"twin":true}', 'succeeded', '{"summary":"그대로"}', new.started_at from public.chats where title = '남의 것';
     end if; return new; end $$`);
@@ -563,4 +563,41 @@ test("이미 켠 기기를 다시 켜도 못 띄운 알림이 남는다", async 
   await h.pool.query("insert into alerts (user_id, title, body) select $1, 't', n::text from generate_series(1, 3) n order by n", [OWNER.id]);
   await h.call("POST", "/push", { endpoint: DEVICE });
   expect((await waiting(DEVICE)).map((a) => a.body)).toEqual(["1", "2", "3", "앞으로 이렇게 알려 드립니다."]);
+});
+
+test("실패한 자동 작업은 실행 기록에서 다시 하고, 일부러 끈 것은 다시 켜지 않는다", async () => {
+  await add({ repeat: "daily", what: "research_and_report", title: "아침", task: "정리", at_time: "08:00" });
+  const fails = async () => { await due(); await h.tick(); };
+  h.state.llm = () => new Response("no", { status: 401 });
+  await fails();
+  await fails();
+  const runs = () => h.json("GET", "/runs") as Promise<Run[]>;
+  const list = (await runs()).filter((r) => r.status === "failed" && r.label === "예약 정리");
+  expect(list.map((r) => r.retry)).toEqual(["job", null]);
+
+  await h.json("PUT", `/jobs/${(await job()).id}`, { action: "off" });
+  expect((await h.call("POST", `/runs/${list[0]!.id}/retry`)).status).toBe(409);
+  await h.json("PUT", `/jobs/${(await job()).id}`, { action: "on" });
+
+  h.state.llm = () => ({ content: "정리했습니다." });
+  expect(await h.json("POST", `/runs/${list[0]!.id}/retry`)).toEqual({ chat: null });
+  expect((await h.call("POST", `/runs/${list[0]!.id}/retry`)).status).toBe(409);
+  await h.pool.query("update jobs set next_run_at = next_run_at - interval '1 second'");
+  await h.tick();
+  expect((await job()).last_status).toBe("changed");
+  expect((await runs()).every((r) => r.retry === null)).toBe(true);
+});
+
+test("혼자 도는 정리에서 할 일을 읽되 고치지는 못한다", async () => {
+  await h.json("POST", "/todos", { title: "서류 내기", due_on: "2026-12-30" });
+  await add({ repeat: "daily", what: "research_and_report", title: "아침", task: "할 일 정리", at_time: "08:00" });
+  let step = 0;
+  h.state.llm = () => (step++ ? { content: "서류 내기" } : { calls: [["list_todos", {}], ["add_todo", { items: [{ title: "x" }] }]] });
+  await due();
+  await h.tick();
+  const answers = h.state.llmRequests.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => m.content);
+  expect(answers[0]).toContain("서류 내기");
+  expect(answers[1]).toContain("없는 도구");
+  expect(await h.json("GET", "/todos")).toHaveLength(1);
+  await h.pool.query("truncate todos");
 });

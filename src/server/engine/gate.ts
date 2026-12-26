@@ -26,7 +26,7 @@ export class Gate {
     private readonly base: Omit<ToolContext, "sawOutsideText" | "sawPersonal">,
   ) {}
 
-  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean }): Promise<Outcome> {
+  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean; /** 바로 해도 되는 도구라도 카드를 만든다. */ cardOnly?: boolean }): Promise<Outcome> {
     const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal };
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { kind: "error", message: `없는 도구입니다: ${name}` };
@@ -45,6 +45,7 @@ export class Gate {
         || (tool.level === "own" && tool.afterOutsideText === "approve" && turn.sawOutsideText)
         || (tool.level === "read" && "afterPersonal" in tool && turn.sawPersonal);
       if (!askFirst) {
+        if (turn.cardOnly) return { kind: "error", message: "카드로 다시 할 수 없는 일입니다." };
         return { kind: "result", result: await this.execute(tool, args.data, ctx, { chat_id: turn.chatId }) };
       }
       if (turn.unattended) return { kind: "error", message: "혼자 도는 중이라 승인을 받을 수 없어 실행하지 않았습니다. 이미 읽은 것으로 답한다." };

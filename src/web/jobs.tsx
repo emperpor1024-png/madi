@@ -59,15 +59,30 @@ function JobRow({ job, onChange }: { job: JobView; onChange(list: JobView[]): vo
 const RESULTS: Record<Run["status"], string> = { running: "진행 중", succeeded: "", failed: "실패", unknown: "확인 필요" };
 
 export function RunsPage() {
-  const { data, error } = useLoad<Run[]>(api.runs);
+  const { data, setData, error: loadError } = useLoad<Run[]>(api.runs);
+  const { busy, error, run } = useAction();
+  const [started, setStarted] = useState("");
+  const again = (id: string) => run(async () => {
+    const { chat } = await api.retryRun(id);
+    if (chat) return void (location.hash = `/c/${chat}`);
+    setStarted(id);
+    setData(await api.runs());
+  });
   return (
     <Page title="실행 기록" back="#/list">
-      {error && <p class="error" role="alert">{error}</p>}
+      {(error || loadError) && <p class="error" role="alert">{error || loadError}</p>}
       {data?.length === 0 && <p class="hint">아직 한 일이 없습니다.</p>}
       {data?.map((r) => (
         <article class="run" key={r.id}>
           <p><strong>{r.label}</strong>{r.approved && <span>승인함</span>}{RESULTS[r.status] && <b>{RESULTS[r.status]}</b>}<time>{when(r.started_at, true)}</time></p>
           {r.summary && <p class="hint">{r.summary}</p>}
+          {started === r.id && <p>1분 안에 다시 합니다.</p>}
+          {(r.retry || r.chat_id) && (
+            <div class="links">
+              {r.retry && <button class="plain" disabled={busy} onClick={() => again(r.id)}>다시 하기</button>}
+              {r.chat_id && <a href={`#/c/${r.chat_id}`}>대화 보기</a>}
+            </div>
+          )}
         </article>
       ))}
       {!!data?.length && <p class="hint">최근 100개까지 보여 주고, 90일이 지나면 지웁니다. 자동 작업에서 변동이 없던 것은 적지 않습니다.</p>}

@@ -38,6 +38,12 @@ export class Db {
     return rows[0]!;
   }
 
+  /** 한 번의 요청으로 모두 넣거나 하나도 넣지 않는다. */
+  insertAll(table: string, rows: object[]): Promise<unknown[]> {
+    if (this.owner) throw new Error("insertAll is not scoped to an owner");
+    return this.send("POST", table, {}, rows, "return=representation");
+  }
+
   update<T>(table: string, query: Query, patch: object): Promise<T[]> {
     return this.send("PATCH", table, query, patch, "return=representation");
   }

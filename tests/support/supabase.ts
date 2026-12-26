@@ -95,6 +95,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
     const { select, order, limit, on_conflict, ...filters } = query;
     const where = Object.entries(filters).map(([column, filter]) => {
       const [, op, value] = filter.match(/^([a-z]+)\.(.*)$/s)!;
+      if (filter === "is.null" || filter === "not.is.null") return `${ident(column)} is ${filter === "is.null" ? "" : "not "}null`;
       if (op === "in") return `${ident(column)} = any(${bind(value!.slice(1, -1).split(","))})`;
       return `${ident(column)} ${OPERATORS[op!]} ${bind(value)}`;
     });
@@ -106,8 +107,9 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
     } else {
       const table = `public.${ident(target)}`;
       // jsonb_populate_record로 넣으면 배열과 jsonb도 PostgREST처럼 변환된다.
-      const columns = Object.keys(body).map(ident);
-      const source = () => `jsonb_populate_record(null::${table}, ${bind(JSON.stringify(body))}::jsonb)`;
+      const many = Array.isArray(body);
+      const columns = Object.keys(many ? body[0] : body).map(ident);
+      const source = () => `jsonb_populate_record${many ? "set" : ""}(null::${table}, ${bind(JSON.stringify(body))}::jsonb)`;
       if (request.method === "GET") {
         sql = `select ${select ? select.split(",").map(ident) : "*"} from ${table}${tail}`
           + (order ? ` order by ${order.split(".").map((p, i) => (i ? p : ident(p))).join(" ")}` : "")

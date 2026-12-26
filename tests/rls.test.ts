@@ -3,7 +3,7 @@ import { startPostgres } from "./support/postgres";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
-const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings", "jobs", "alerts", "push_subscriptions", "push_keys", "ai_days", "chores"];
+const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings", "jobs", "alerts", "push_subscriptions", "push_keys", "ai_days", "chores", "todos"];
 /** 서버 키만 접근하는 표 */
 const SERVER_ONLY = ["secrets", "connections", "oauth_transactions", "alerts", "push_subscriptions", "push_keys", "ai_days", "chores"];
 let db: Awaited<ReturnType<typeof startPostgres>>;
@@ -36,6 +36,7 @@ beforeAll(async () => {
   await db.pool.query("insert into notes (user_id, content) values ($1, '치과 예약은 1월 9일 3시')", [A]);
   await db.pool.query("insert into memories (user_id, kind, key, value) values ($1, 'preference', '답 길이', '세 줄'), ($1, 'value', '회사 주소', '성수동')", [A]);
   await db.pool.query("insert into approvals (user_id, chat_id, tool, args, preview) values ($1, $2, 't', '{}', '{}')", [A, chat.id]);
+  await db.pool.query("insert into todos (user_id, title) values ($1, 'a')", [A]);
   await db.pool.query("insert into runs (user_id, tool) values ($1, 't')", [A]);
   await db.pool.query("insert into secrets (user_id, provider, ciphertext, iv) values ($1, 'groq', 'x', 'y')", [A]);
   await db.pool.query("insert into jobs (user_id, kind, title, detail, every_minutes, next_run_at) values ($1, 'mail', 'a', 'a', 15, now())", [A]);

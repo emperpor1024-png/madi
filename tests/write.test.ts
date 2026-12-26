@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Approval } from "../src/shared/types";
+import type { Approval, Message, Run } from "../src/shared/types";
 import { compose } from "../src/server/tools/mail-write";
 import { LLM_KEY, OWNER, startHarness } from "./support/harness";
 
@@ -227,4 +227,37 @@ test("쓰기 권한 없이 연결했으면 카드 대신 다시 연결하라고 
     expect(approval).toBeUndefined();
     expect(result.error).toContain("다시 연결");
   }
+});
+
+test("보내지 못한 일은 새 카드로 한 번만 다시 하고, 모르는 일과 끝난 일은 다시 하지 않는다", async () => {
+  const runs = () => h.json("GET", "/runs") as Promise<Run[]>;
+  await connect();
+  const { approval } = await ask("send_mail", LETTER);
+  // 연결이 풀려 보내기 전에 멈춘다.
+  await h.call("DELETE", "/connections/google");
+  expect((await approve(approval)).approval.status).toBe("failed");
+  const [failed] = await runs();
+  expect(failed).toMatchObject({ status: "failed", approved: true, retry: "card", chat_id: approval!.chat_id });
+
+  // 카드를 만들지 못하면 나중에 다시 누를 수 있게 남겨 둔다.
+  expect((await h.call("POST", `/runs/${failed!.id}/retry`)).status).toBe(400);
+  await connect();
+  const answers = await Promise.all([h.call("POST", `/runs/${failed!.id}/retry`), h.call("POST", `/runs/${failed!.id}/retry`)]);
+  expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+  expect(h.services.sent).toHaveLength(0);
+  const { approvals, messages } = await h.json("GET", `/chats/${approval!.chat_id}`) as { approvals: Approval[]; messages: Message[] };
+  const card = approvals.find((a) => a.status === "pending")!;
+  expect(messages.at(-1)!.meta.approvals).toEqual([card.id]);
+  expect(card.preview).toEqual(approval!.preview);
+  expect((await approve(card)).approval.status).toBe("done");
+  expect(h.services.sent).toHaveLength(1);
+  expect((await runs()).every((r) => r.retry === null)).toBe(true);
+  expect((await h.call("POST", `/runs/${(await runs())[0]!.id}/retry`)).status).toBe(409);
+
+  await h.pool.query("update runs set status = 'unknown', input = '{}'");
+  for (const r of await runs()) {
+    expect(r.retry).toBeNull();
+    expect((await h.call("POST", `/runs/${r.id}/retry`)).status).toBe(409);
+  }
+  expect(h.services.sent).toHaveLength(1);
 });

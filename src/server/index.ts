@@ -1,11 +1,12 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import type { Approval, Chat, ChatEvent, Job, JobView, Memory, Message, MessageMeta, Note, Run, Settings } from "../shared/types";
+import type { Approval, Chat, ChatEvent, Job, JobView, Memory, Message, MessageMeta, Note, Run, Settings, Todo } from "../shared/types";
 import { answer, DEFAULT_SETTINGS } from "./engine/chat";
 import { ConnectionExpired } from "./connections/google";
 import { Connections } from "./connections/store";
 import { Gate } from "./engine/gate";
+import { redoable, retry, retryOf, type RunRow } from "./engine/retry";
 import { openTurn } from "./engine/turn";
 import { Push } from "./jobs/push";
 import { tick } from "./jobs/run";
@@ -18,6 +19,8 @@ import { publicMessage, UserError } from "./lib/errors";
 import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
 import { checkRoom, LABELS, mailText } from "./tools/jobs";
+import { addTodos, openTodos } from "./tools/todos";
+import { transcribe } from "./voice";
 
 const app = new Hono<App>().basePath("/api");
 
@@ -191,6 +194,8 @@ app.post("/chat", async (c) => {
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
 });
 
+app.post("/voice", async (c) => c.json({ text: await transcribe(services(c).keys, c.req.raw) }));
+
 app.post("/approvals/:id/approve", async (c) => {
   const { db, gate } = services(c);
   const approvalId = id(c);
@@ -340,13 +345,57 @@ const JOB_LABELS: Record<string, string> = {
 };
 
 app.get("/runs", async (c) => {
-  const rows = await services(c).db.select<{
-    id: string; tool: string; status: Run["status"]; output: { summary?: string } | null; error: string | null; approval_id: string | null; started_at: string;
-  }>("runs", { select: "id,tool,status,output,error,approval_id,started_at", order: "started_at.desc", limit: 100 });
-  return c.json(rows.map((r): Run => ({
-    id: r.id, label: JOB_LABELS[r.tool] ?? TOOLS.find((t) => t.name === r.tool)?.label ?? r.tool, status: r.status,
-    summary: r.error ?? r.output?.summary ?? "", approved: !!r.approval_id, started_at: r.started_at,
-  })));
+  const { db } = services(c);
+  const [rows, jobs, cards] = await Promise.all([
+    db.select<RunRow>("runs", { select: "id,tool,status,input,output,error,approval_id,chat_id,started_at", order: "started_at.desc", limit: 100 }),
+    db.select<Job>("jobs", { select: "id,last_status,enabled,run_date", limit: 100 }),
+    redoable(Db.asServer(c.env), c.get("session").userId),
+  ]);
+  const offered = new Set<string>();
+  return c.json(rows.map((r): Run => {
+    let again = retryOf(r, jobs, cards);
+    // 같은 작업이 여러 번 실패했으면 가장 최근 것에서만 다시 한다.
+    if (again === "job") again = offered.has(r.input.job!) ? null : "job";
+    if (again === "job") offered.add(r.input.job!);
+    return {
+      id: r.id, label: JOB_LABELS[r.tool] ?? TOOLS.find((t) => t.name === r.tool)?.label ?? r.tool, status: r.status,
+      summary: r.error ?? r.output?.summary ?? "", approved: !!r.approval_id, started_at: r.started_at, chat_id: r.chat_id, retry: again,
+    };
+  }));
+});
+
+app.post("/runs/:id/retry", async (c) => {
+  const { db, gate } = services(c);
+  return c.json(await retry({ db, gate, server: Db.asServer(c.env), userId: c.get("session").userId }, id(c)));
+});
+
+const listAllTodos = async (db: Db) => {
+  const [open, done] = await Promise.all([
+    openTodos(db), db.select<Todo>("todos", { done_at: "not.is.null", order: "done_at.desc", limit: 30 }),
+  ]);
+  return [...open, ...done].map(({ id, title, due_on, due_at, done_at, outside }): Todo => ({ id, title, due_on, due_at, done_at, outside }));
+};
+
+app.get("/todos", async (c) => c.json(await listAllTodos(services(c).db)));
+
+app.post("/todos", async (c) => {
+  const { title, due_on } = await body(c, z.object({ title: z.string().trim().min(1).max(300), due_on: z.iso.date().nullable() }));
+  const { db } = services(c);
+  await addTodos(db, [{ title, due_on }]);
+  return c.json(await listAllTodos(db));
+});
+
+app.put("/todos/:id", async (c) => {
+  const { done } = await body(c, z.object({ done: z.boolean() }));
+  const { db } = services(c);
+  await db.update("todos", { id: `eq.${id(c)}` }, { done_at: done ? new Date().toISOString() : null });
+  return c.json(await listAllTodos(db));
+});
+
+app.delete("/todos/:id", async (c) => {
+  const { db } = services(c);
+  await db.delete("todos", { id: `eq.${id(c)}` });
+  return c.json(await listAllTodos(db));
 });
 
 app.get("/push", async (c) => c.json({ key: await services(c).push.publicKey() }));

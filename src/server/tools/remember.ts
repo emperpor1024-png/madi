@@ -6,7 +6,7 @@ export const remember = defineTool({
   name: "remember",
   description:
     "다음 대화에서도 알아야 할 것을 기억한다. 사용자의 취향, 자주 쓰는 값, 진행 중인 일, 끝낸 일이 해당한다. " +
-    "같은 kind와 key로 다시 저장하면 새 값으로 바뀐다. 한 번 쓰고 말 내용은 기억하지 않는다.",
+    "같은 kind와 key로 다시 저장하면 새 값으로 바뀐다. 한 번 쓰고 말 내용은 기억하지 않는다. 해야 할 일은 add_todo로 적는다.",
   label: "기억",
   level: "own",
   afterOutsideText: "approve",

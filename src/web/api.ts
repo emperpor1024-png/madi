@@ -1,5 +1,5 @@
 import type {
-  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, PasskeyState, ProviderId, ProviderState, Run, Settings,
+  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, PasskeyState, ProviderId, ProviderState, Run, Settings, Todo,
 } from "../shared/types";
 import type { Answer, Challenge } from "./passkey";
 
@@ -14,11 +14,11 @@ export function whenSignedOut(handler: () => void) {
   onSignedOut = handler;
 }
 
-async function request(method: string, path: string, body?: object): Promise<Response> {
+async function request(method: string, path: string, body?: object | Blob): Promise<Response> {
   const response = await fetch(`/api${path}`, {
     method,
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body instanceof Blob ? { "content-type": body.type } : body ? { "content-type": "application/json" } : undefined,
+    body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
   }).catch(() => {
     throw new ApiError("연결되지 않았습니다. 인터넷 연결을 확인해 주세요.", 0);
   });
@@ -28,7 +28,7 @@ async function request(method: string, path: string, body?: object): Promise<Res
   throw new ApiError(error, response.status);
 }
 
-const json = async <T>(method: string, path: string, body?: object): Promise<T> =>
+const json = async <T>(method: string, path: string, body?: object | Blob): Promise<T> =>
   (await request(method, path, body)).json();
 
 export const api = {
@@ -42,6 +42,7 @@ export const api = {
   removePasskey: (id: string) => json<PasskeyState>("DELETE", `/passkeys/${id}`),
   logout: () => json("POST", "/logout"),
   logoutOthers: () => json("POST", "/logout/others"),
+  voice: (audio: Blob) => json<{ text: string }>("POST", "/voice", audio),
   chats: () => json<Chat[]>("GET", "/chats"),
   chat: (id: string) => json<{ working: boolean; messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
   notes: () => json<Note[]>("GET", "/notes"),
@@ -54,6 +55,11 @@ export const api = {
   setJob: (id: string, action: "on" | "off" | "now") => json<JobView[]>("PUT", `/jobs/${id}`, { action }),
   removeJob: (id: string) => json<JobView[]>("DELETE", `/jobs/${id}`),
   runs: () => json<Run[]>("GET", "/runs"),
+  retryRun: (id: string) => json<{ chat: string | null }>("POST", `/runs/${id}/retry`),
+  todos: () => json<Todo[]>("GET", "/todos"),
+  addTodo: (title: string, due_on: string | null) => json<Todo[]>("POST", "/todos", { title, due_on }),
+  finishTodo: (id: string, done: boolean) => json<Todo[]>("PUT", `/todos/${id}`, { done }),
+  removeTodo: (id: string) => json<Todo[]>("DELETE", `/todos/${id}`),
   pushKey: () => json<{ key: string }>("GET", "/push"),
   pushOn: (endpoint: string) => json("POST", "/push", { endpoint }),
   pushOff: (endpoint: string) => json("DELETE", "/push", { endpoint }),

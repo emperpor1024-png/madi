@@ -6,6 +6,7 @@ import { JobsPage, RunsPage } from "./jobs";
 import { Login, takeLink } from "./login";
 import { ListPage, MemoriesPage, NotesPage } from "./pages";
 import { SettingsPage } from "./settings";
+import { TodosPage } from "./todos";
 import "./style.css";
 
 // 로그인 여부만 기억한다. 토큰은 HttpOnly 쿠키에 있어 여기서 볼 수 없다.
@@ -33,12 +34,13 @@ function App() {
 
   if (link || !signedIn) return <Login link={link} onDone={() => { setLink(null); change(true); }} />;
   if (route === "/list") return <ListPage />;
+  if (route === "/todos") return <TodosPage />;
   if (route === "/notes") return <NotesPage />;
   if (route === "/jobs") return <JobsPage />;
   if (route === "/runs") return <RunsPage />;
   if (route === "/memories") return <MemoriesPage />;
   if (route.split("?")[0] === "/settings") return <SettingsPage onSignedOut={() => change(false)} />;
-  return <ChatView chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
+  return <ChatView listen={route === "/listen"} chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
 }
 
 render(<App />, document.getElementById("app")!);

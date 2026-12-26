@@ -30,6 +30,9 @@ export async function startHarness() {
     outbound: 0,
     keyCheckStatus: 200,
     loginBlocked: false,
+    speech: " 내일 날씨 알려 줘 ",
+    voiceStatus: 200,
+    heard: null as FormData | null,
     /** DB 요청을 일부러 실패시킨다. */
     /** DB는 처리했는데 답이 오다가 끊긴다. */
     loseReply: (_: { table: string }) => false,
@@ -59,6 +62,10 @@ export async function startHarness() {
     }
     if (key !== LLM_KEY) return new Response("no", { status: 401 });
     if (url.pathname.endsWith("/models")) return Response.json({ data: [] }, { status: state.keyCheckStatus });
+    if (url.pathname.endsWith("/audio/transcriptions")) {
+      state.heard = await request.formData();
+      return Response.json({ text: state.speech }, { status: state.voiceStatus });
+    }
     const body = (await request.json()) as LlmRequest;
     state.llmRequests.push(body);
     const reply = await state.llm(body);
@@ -73,7 +80,7 @@ export async function startHarness() {
   };
 
   const cookies = new Map<string, string>();
-  async function call(method: string, path: string, body?: object, headers: Record<string, string> = {}) {
+  async function call(method: string, path: string, body?: object | Blob, headers: Record<string, string> = {}) {
     const pending: Promise<unknown>[] = [];
     const response = await worker.fetch(
       new Request(`${ORIGIN}/api${path}`, {
@@ -82,7 +89,7 @@ export async function startHarness() {
           origin: ORIGIN, "content-type": "application/json",
           cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join("; "), ...headers,
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
       }),
       env,
       { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {}, props: {} } as never,

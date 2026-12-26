@@ -108,7 +108,7 @@ async function fail(env: Env, server: Db, job: Row, message: string, now: number
     { last_status: "failed", last_error: message, fails, ...again });
   if (!failed) return;
   await server.insert("runs", {
-    user_id: job.user_id, tool: `job_${job.kind}`, input: {}, status: "failed", error: message, started_at: job.last_run_at, finished_at: new Date().toISOString(),
+    user_id: job.user_id, tool: `job_${job.kind}`, input: { job: job.id }, status: "failed", error: message, started_at: job.last_run_at, finished_at: new Date().toISOString(),
   }).catch((error) => console.error("run log", job.kind, error));
   if (giveUp) await new Push(env, server, job.user_id).alert(job.title, `세 번 시도했지만 하지 못했습니다. ${message}`, job.chat_id);
 }

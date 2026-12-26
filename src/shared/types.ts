@@ -64,6 +64,18 @@ export interface Note {
   created_at: string;
 }
 
+export interface Todo {
+  id: string;
+  title: string;
+  /** 서울 날짜 YYYY-MM-DD */
+  due_on: string | null;
+  /** 서울 시각 HH:MM. 날짜가 있을 때만 있다. */
+  due_at: string | null;
+  done_at: string | null;
+  /** 웹이나 메일을 읽은 뒤에 적은 할 일 */
+  outside: boolean;
+}
+
 export interface Memory {
   id: string;
   kind: "preference" | "value" | "task" | "done";
@@ -99,6 +111,9 @@ export interface Run {
   summary: string;
   approved: boolean;
   started_at: string;
+  chat_id: string | null;
+  /** job은 곧바로 다시 하고, card는 새 승인 카드를 만든다. */
+  retry: "job" | "card" | null;
 }
 
 export type ProviderId = "gemini" | "groq" | "openai" | "tavily";
