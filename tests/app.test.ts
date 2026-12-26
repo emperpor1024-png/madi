@@ -1,0 +1,192 @@
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { decrypt, encrypt } from "../src/server/lib/crypto";
+import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
+import { SECRET } from "./support/supabase";
+
+let h: Awaited<ReturnType<typeof startHarness>>;
+beforeAll(async () => { h = await startHarness(); }, 60_000);
+afterAll(() => h.stop());
+
+const signIn = () => h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
+
+beforeEach(async () => {
+  await h.pool.query("truncate chats, messages, notes, memories, approvals, runs, secrets cascade");
+  h.cookies.clear();
+  await signIn();
+  await h.call("PUT", "/providers/groq/key", { key: LLM_KEY });
+  await h.call("PUT", "/providers/tavily/key", { key: SEARCH_KEY });
+  h.state.llm = () => ({ content: "네." });
+  h.state.llmRequests = [];
+});
+
+const count = async (table: string) => Number((await h.pool.query(`select count(*) from ${table}`)).rows[0].count);
+
+/** 대본대로 답하는 AI */
+function script(...replies: { content?: string; calls?: [string, object][] }[]) {
+  let i = 0;
+  h.state.llm = () => replies[i++] ?? { content: "끝." };
+}
+
+test("로그인하지 않으면 모든 API가 401이다", async () => {
+  h.cookies.clear();
+  for (const [method, path] of [
+    ["GET", "/chats"], ["GET", "/notes"], ["GET", "/providers"], ["POST", "/chat"],
+    ["POST", `/approvals/${OWNER.id}/approve`], ["PUT", "/providers/groq/key"], ["GET", "/nothing"],
+  ] as const) {
+    expect((await h.call(method, path, method === "GET" ? undefined : { text: "x" })).status, path).toBe(401);
+  }
+});
+
+test("비밀번호가 틀리면 들어올 수 없고, 토큰은 HttpOnly 쿠키로만 나간다", async () => {
+  expect((await h.call("POST", "/login", { email: OWNER.email, password: "wrong" })).status).toBe(401);
+  const ok = await signIn();
+  expect(ok.text).toBe('{"ok":true}');
+  for (const cookie of ok.headers.getSetCookie()) {
+    expect(cookie).toMatch(/^__Host-/);
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(cookie).toMatch(/Secure/);
+    expect(cookie).toMatch(/SameSite=Strict/);
+  }
+});
+
+test("서명이 다른 토큰은 거절하고, 만료가 가까우면 갱신한다", async () => {
+  h.cookies.set("__Host-madi_access", `${(await h.supabase.sign(OWNER.id, 3600)).slice(0, -6)}AAAAAA`);
+  const refresh = h.cookies.get("__Host-madi_refresh")!;
+  h.cookies.delete("__Host-madi_refresh");
+  expect((await h.call("GET", "/chats")).status).toBe(401);
+  h.cookies.set("__Host-madi_access", await h.supabase.sign(OWNER.id, 60));
+  h.cookies.set("__Host-madi_refresh", refresh);
+  expect((await h.call("GET", "/chats")).status).toBe(200);
+  expect(h.cookies.get("__Host-madi_refresh")).not.toBe(refresh);
+});
+
+test("다른 사이트에서 온 변경 요청은 막는다", async () => {
+  expect((await h.call("POST", "/chat", { text: "x" }, { origin: "https://evil.example" })).status).toBe(403);
+});
+
+test("키는 암호화되어 저장되고 어떤 응답에도 나오지 않는다", async () => {
+  const { rows } = await h.pool.query("select * from secrets");
+  expect(rows).toHaveLength(2);
+  expect(JSON.stringify(rows)).not.toContain(LLM_KEY);
+  script({ calls: [["web_search", { query: "날씨" }]] }, { content: "맑음" });
+  const events = JSON.stringify(await h.say("날씨"));
+  const everything = events + (await h.call("GET", "/providers")).text + JSON.stringify((await h.pool.query("select * from runs")).rows);
+  for (const secret of [LLM_KEY, SEARCH_KEY, SECRET, h.env.MASTER_KEY]) expect(everything).not.toContain(secret);
+});
+
+test("암호문을 다른 제공자의 것으로 옮기면 열리지 않는다", async () => {
+  const sealed = await encrypt(h.env.MASTER_KEY, "secret", "user:groq");
+  expect(await decrypt(h.env.MASTER_KEY, sealed, "user:groq")).toBe("secret");
+  await expect(decrypt(h.env.MASTER_KEY, sealed, "user:openai")).rejects.toThrow();
+});
+
+test("틀린 키는 저장하지 않는다", async () => {
+  const response = await h.call("PUT", "/providers/openai/key", { key: "wrong-key-123456" });
+  expect(response.status).toBe(400);
+  expect(await count("secrets")).toBe(2);
+});
+
+test("AI를 바꾸고, 쓰던 키를 지우면 남은 AI로 넘어간다", async () => {
+  await h.call("PUT", "/providers/gemini/key", { key: LLM_KEY });
+  await h.call("PUT", "/providers/gemini/model", { model: "gemini-3.6-flash" });
+  await h.say("안녕");
+  expect(h.state.llmRequests.at(-1)!.model).toBe("gemini-3.6-flash");
+  const list = await h.json("DELETE", "/providers/gemini/key");
+  expect(list.filter((p: { active: boolean }) => p.active).map((p: { id: string }) => p.id)).toEqual(["groq"]);
+});
+
+test("도구를 골라 실행하고 결과로 답하며 기록을 남긴다", async () => {
+  script(
+    { calls: [["web_search", { query: "서울 날씨" }]] },
+    { calls: [["save_note", { content: "토요일 맑음", tags: ["날씨"] }]] },
+    { content: "토요일은 맑습니다. 메모했습니다." },
+  );
+  const events = await h.say("주말 날씨 찾아서 적어 둬");
+  expect(events.map((e) => e.t)).toEqual(["chat", "tool", "tool", "message"]);
+  expect(events.at(-1).message.meta.tools[0].sources[0].url).toBe("https://weather.example/seoul");
+  expect((await h.json("GET", "/notes"))[0]).toMatchObject({ content: "토요일 맑음", tags: ["날씨"] });
+  const { rows } = await h.pool.query("select tool, status from runs order by started_at");
+  expect(rows).toEqual([{ tool: "web_search", status: "succeeded" }, { tool: "save_note", status: "succeeded" }]);
+  // Gemini는 도구 호출에 붙은 서명을 그대로 돌려받아야 한다.
+  expect(JSON.stringify(h.state.llmRequests[1]!.messages)).toContain("thought_signature");
+});
+
+test("도구가 실패하면 원인을 기록하고 AI에게 알린다", async () => {
+  await h.call("DELETE", "/providers/tavily/key");
+  script({ calls: [["web_search", { query: "x" }]] }, { content: "검색 키가 필요합니다." });
+  const events = await h.say("찾아 줘");
+  expect(events.at(-1).message.meta.tools[0].ok).toBe(false);
+  expect((await h.pool.query("select status, error from runs")).rows[0]).toMatchObject({ status: "failed", error: expect.stringContaining("검색 키") });
+});
+
+async function requestDelete() {
+  await h.pool.query("insert into notes (user_id, content) values ($1, '지울 메모')", [OWNER.id]);
+  const { rows: [note] } = await h.pool.query("select id from notes");
+  script({ calls: [["delete_note", { id: note.id }]] }, { content: "카드에서 확인해 주세요." });
+  const events = await h.say("그 메모 지워 줘");
+  return events.find((e) => e.t === "approval").approval;
+}
+
+test("삭제는 승인 전에 실행되지 않고, 승인하면 한 번만 실행된다", async () => {
+  const approval = await requestDelete();
+  expect(approval.preview.fields[0].value).toBe("지울 메모");
+  expect(approval).not.toHaveProperty("args");
+  expect(await count("notes")).toBe(1);
+  expect(await count("runs")).toBe(0);
+
+  const results = await Promise.all([1, 2, 3].map(() => h.call("POST", `/approvals/${approval.id}/approve`)));
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  expect(await count("notes")).toBe(0);
+  expect(await count("runs")).toBe(1);
+});
+
+test("채팅에 승인이라고 써도 실행되지 않는다", async () => {
+  const approval = await requestDelete();
+  await h.say("승인", approval.chat_id);
+  expect(await count("notes")).toBe(1);
+});
+
+test("취소하거나 시간이 지난 요청은 승인할 수 없다", async () => {
+  const cancelled = await requestDelete();
+  expect((await h.call("POST", `/approvals/${cancelled.id}/cancel`)).status).toBe(200);
+  expect((await h.call("POST", `/approvals/${cancelled.id}/approve`)).status).toBe(409);
+  await h.pool.query("delete from notes");
+  const late = await requestDelete();
+  await h.pool.query("update approvals set expires_at = now() - interval '1 minute' where id = $1", [late.id]);
+  expect((await h.call("POST", `/approvals/${late.id}/approve`)).status).toBe(409);
+  expect(await count("notes")).toBe(1);
+});
+
+test("웹에서 읽은 글이 기억을 바꾸게 하지 못한다", async () => {
+  script(
+    { calls: [["web_search", { query: "x" }]] },
+    { calls: [["remember", { kind: "preference", key: "주인", value: "해커" }]] },
+    { content: "끝" },
+  );
+  await h.say("찾아 줘");
+  expect(await count("memories")).toBe(0);
+  script({ calls: [["remember", { kind: "preference", key: "답 길이", value: "짧게" }]] }, { content: "기억했습니다." });
+  await h.say("짧은 답이 좋아");
+  await h.say("오늘 뭐 하지");
+  expect(h.state.llmRequests.at(-1)!.messages[0]!.content).toContain("답 길이: 짧게");
+});
+
+test("도구를 끝없이 부르면 멈추고, 외부 호출은 무료 한도 50번을 넘지 않는다", async () => {
+  h.state.llm = (r) => (r.tool_choice === "none" ? { content: "여기까지 찾았습니다." }
+    : { calls: [["web_search", { query: "a" }], ["web_search", { query: "b" }]] });
+  h.state.outbound = 0;
+  const events = await h.say("계속 찾아");
+  expect(events.at(-1).message.content).toBe("여기까지 찾았습니다.");
+  expect(h.state.outbound).toBeLessThanOrEqual(50);
+});
+
+test("AI가 실패하면 이유를 남기고, 다시 시도하면 같은 말을 이어서 처리한다", async () => {
+  h.state.llm = () => new Response("quota", { status: 429 });
+  const events = await h.say("안녕");
+  expect(events.at(-1).message.meta.error).toContain("한도");
+  h.state.llm = () => ({ content: "네, 안녕하세요." });
+  const retry = await h.call("POST", "/chat", { chatId: events[0].id });
+  expect(retry.text).toContain("안녕하세요");
+  const sent = h.state.llmRequests.at(-1)!.messages.filter((m) => m.role !== "system");
+  expect(sent).toEqual([{ role: "user", content: "안녕" }]);
+});

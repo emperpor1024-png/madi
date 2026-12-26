@@ -1,0 +1,59 @@
+import type { Approval, Chat, ChatEvent, Message, Note, ProviderId, ProviderState } from "../shared/types";
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+let onSignedOut = () => {};
+export function whenSignedOut(handler: () => void) {
+  onSignedOut = handler;
+}
+
+async function request(method: string, path: string, body?: object): Promise<Response> {
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  }).catch(() => {
+    throw new ApiError("연결되지 않았습니다. 인터넷 연결을 확인해 주세요.", 0);
+  });
+  if (response.ok) return response;
+  const { error } = await response.json().catch(() => ({ error: "서버가 응답하지 않습니다." }));
+  if (response.status === 401 && path !== "/login") onSignedOut();
+  throw new ApiError(error, response.status);
+}
+
+const json = async <T>(method: string, path: string, body?: object): Promise<T> =>
+  (await request(method, path, body)).json();
+
+export const api = {
+  login: (email: string, password: string) => json("POST", "/login", { email, password }),
+  logout: () => json("POST", "/logout"),
+  chats: () => json<Chat[]>("GET", "/chats"),
+  chat: (id: string) => json<{ messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
+  notes: () => json<Note[]>("GET", "/notes"),
+  decide: (id: string, action: "approve" | "cancel") =>
+    json<{ approval: Approval; message: Message }>("POST", `/approvals/${id}/${action}`),
+  providers: () => json<ProviderState[]>("GET", "/providers"),
+  saveKey: (id: ProviderId, key: string) => json<ProviderState[]>("PUT", `/providers/${id}/key`, { key }),
+  removeKey: (id: ProviderId) => json<ProviderState[]>("DELETE", `/providers/${id}/key`),
+  chooseModel: (id: ProviderId, model: string) =>
+    json<ProviderState[]>("PUT", `/providers/${id}/model`, { model }),
+
+  /** text가 없으면 마지막 말을 다시 처리한다. */
+  async send(input: { chatId?: string; text?: string }, onEvent: (event: ChatEvent) => void) {
+    const response = await request("POST", "/chat", input);
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) onEvent(JSON.parse(line));
+    }
+  },
+};

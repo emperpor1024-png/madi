@@ -1,0 +1,90 @@
+import type { Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import type { App, Env, Session } from "./env";
+import { UserError } from "./errors";
+
+const ACCESS = "__Host-madi_access";
+const REFRESH = "__Host-madi_refresh";
+const REFRESH_DAYS = 60;
+/** 대화 한 번이 도는 동안 만료되지 않도록 미리 갱신한다. */
+const MIN_LIFETIME_SECONDS = 300;
+
+interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+}
+
+let jwks: { url: string; keys: ReturnType<typeof createRemoteJWKSet> } | undefined;
+
+function keySet(env: Env) {
+  const url = `${env.SUPABASE_URL}/auth/v1/.well-known/jwks.json`;
+  if (jwks?.url !== url) jwks = { url, keys: createRemoteJWKSet(new URL(url)) };
+  return jwks.keys;
+}
+
+async function requestTokens(env: Env, grant: string, body: object): Promise<TokenResponse | null> {
+  const response = await fetch(`${env.SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {
+    method: "POST",
+    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (response.ok) return response.json();
+  if (response.status === 429) throw new UserError("시도가 너무 잦습니다. 잠시 후 다시 해 주세요.", 429);
+  if (response.status >= 500) throw new UserError("로그인 서버가 응답하지 않습니다.", 503);
+  return null;
+}
+
+/** 토큰은 HttpOnly 쿠키에만 둔다. 화면의 스크립트는 읽을 수 없다. */
+function storeTokens(c: Context, tokens: TokenResponse) {
+  const options = { path: "/", secure: true, httpOnly: true, sameSite: "Strict" } as const;
+  setCookie(c, ACCESS, tokens.access_token, { ...options, maxAge: tokens.expires_in });
+  setCookie(c, REFRESH, tokens.refresh_token, { ...options, maxAge: REFRESH_DAYS * 86400 });
+}
+
+export async function login(c: Context<App>, email: string, password: string) {
+  const tokens = await requestTokens(c.env, "password", { email, password });
+  if (!tokens) throw new UserError("이메일이나 비밀번호가 맞지 않습니다.", 401);
+  storeTokens(c, tokens);
+}
+
+export async function logout(c: Context<App>) {
+  const token = getCookie(c, ACCESS);
+  if (token) {
+    await fetch(`${c.env.SUPABASE_URL}/auth/v1/logout?scope=local`, {
+      method: "POST",
+      headers: { apikey: c.env.SUPABASE_PUBLISHABLE_KEY, authorization: `Bearer ${token}` },
+    }).catch(() => undefined);
+  }
+  for (const name of [ACCESS, REFRESH]) deleteCookie(c, name, { path: "/", secure: true });
+}
+
+async function verify(env: Env, token: string): Promise<{ userId: string; exp: number } | null> {
+  try {
+    const { payload } = await jwtVerify(token, keySet(env), {
+      issuer: `${env.SUPABASE_URL}/auth/v1`,
+      audience: "authenticated",
+      algorithms: ["ES256", "RS256"],
+    });
+    return payload.sub && payload.exp ? { userId: payload.sub, exp: payload.exp } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function requireSession(c: Context<App>): Promise<Session> {
+  const token = getCookie(c, ACCESS);
+  const current = token ? await verify(c.env, token) : null;
+  if (token && current && current.exp - Date.now() / 1000 > MIN_LIFETIME_SECONDS) {
+    return { userId: current.userId, accessToken: token };
+  }
+
+  const refresh = getCookie(c, REFRESH);
+  const tokens = refresh ? await requestTokens(c.env, "refresh_token", { refresh_token: refresh }) : null;
+  const renewed = tokens && (await verify(c.env, tokens.access_token));
+  if (!tokens || !renewed) throw new UserError("로그인이 필요합니다.", 401);
+  storeTokens(c, tokens);
+  return { userId: renewed.userId, accessToken: tokens.access_token };
+}

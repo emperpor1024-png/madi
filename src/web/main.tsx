@@ -1,0 +1,37 @@
+import { render } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { whenSignedOut } from "./api";
+import { ChatView } from "./chat";
+import { Login } from "./login";
+import { ListPage, NotesPage, SettingsPage } from "./pages";
+import "./style.css";
+
+// 로그인 여부만 기억한다. 토큰은 HttpOnly 쿠키에 있어 여기서 볼 수 없다.
+const FLAG = "madi-signed-in";
+
+function App() {
+  const [route, setRoute] = useState(location.hash.slice(1) || "/");
+  const [signedIn, setSignedIn] = useState(localStorage.getItem(FLAG) === "1");
+
+  function change(value: boolean) {
+    if (value) localStorage.setItem(FLAG, "1");
+    else localStorage.removeItem(FLAG);
+    setSignedIn(value);
+  }
+
+  useEffect(() => {
+    whenSignedOut(() => change(false));
+    const onHash = () => setRoute(location.hash.slice(1) || "/");
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+
+  if (!signedIn) return <Login onDone={() => change(true)} />;
+  if (route === "/list") return <ListPage />;
+  if (route === "/notes") return <NotesPage />;
+  if (route === "/settings") return <SettingsPage onSignedOut={() => change(false)} />;
+  return <ChatView chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
+}
+
+render(<App />, document.getElementById("app")!);
+if ("serviceWorker" in navigator && import.meta.env.PROD) void navigator.serviceWorker.register("/sw.js");
