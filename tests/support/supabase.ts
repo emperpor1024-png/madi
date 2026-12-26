@@ -1,4 +1,4 @@
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose";
 import type pg from "pg";
 
 export const URL_BASE = "https://test.supabase.co";
@@ -15,6 +15,7 @@ const ident = (name: string) => {
 export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: string; password: string }) {
   const { privateKey, publicKey } = await generateKeyPair("ES256");
   const jwk = { ...(await exportJWK(publicKey)), kid: "test", alg: "ES256", use: "sig" };
+  const sharedSecret = crypto.getRandomValues(new Uint8Array(32));
   let refresh = 0;
 
   const sign = (sub: string, seconds: number) =>
@@ -22,9 +23,18 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
       .setIssuer(`${URL_BASE}/auth/v1`).setAudience("authenticated").setIssuedAt()
       .setExpirationTime(Math.floor(Date.now() / 1000) + seconds).sign(privateKey);
 
+  const signShared = (sub: string, key = sharedSecret) =>
+    new SignJWT({ role: "authenticated" }).setProtectedHeader({ alg: "HS256" }).setSubject(sub)
+      .setAudience("authenticated").setExpirationTime("1h").sign(key);
+
   async function auth(request: Request, url: URL): Promise<Response> {
     if (url.pathname.endsWith("/jwks.json")) return Response.json({ keys: [jwk] });
     if (url.pathname.endsWith("/logout")) return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/user")) {
+      const token = request.headers.get("authorization")!.replace("Bearer ", "");
+      const valid = await jwtVerify(token, sharedSecret).then(() => true, () => false);
+      return Response.json({}, { status: valid ? 200 : 403 });
+    }
     const body = (await request.json()) as Record<string, string>;
     const ok = url.searchParams.get("grant_type") === "password"
       ? body.email === account.email && body.password === account.password
@@ -92,6 +102,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
 
   return {
     sign,
+    signShared,
     handle(request: Request): Promise<Response> {
       const url = new URL(request.url);
       return url.pathname.startsWith("/auth/") ? auth(request, url) : rest(request, url);

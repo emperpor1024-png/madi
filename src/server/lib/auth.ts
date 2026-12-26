@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import type { App, Env, Session } from "./env";
 import { UserError } from "./errors";
 
@@ -61,13 +61,25 @@ export async function logout(c: Context<App>) {
   for (const name of [ACCESS, REFRESH]) deleteCookie(c, name, { path: "/", secure: true });
 }
 
+/** 공유 비밀로 서명하는 프로젝트에는 공개 키가 없다. 직접 풀지 않고 Supabase에 확인을 맡긴다. */
+async function askSupabase(env: Env, token: string) {
+  const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("token rejected");
+  return { payload: decodeJwt(token) };
+}
+
 async function verify(env: Env, token: string): Promise<{ userId: string; exp: number } | null> {
   try {
-    const { payload } = await jwtVerify(token, keySet(env), {
-      issuer: `${env.SUPABASE_URL}/auth/v1`,
-      audience: "authenticated",
-      algorithms: ["ES256", "RS256"],
-    });
+    const { payload } = decodeProtectedHeader(token).alg === "HS256"
+      ? await askSupabase(env, token)
+      : await jwtVerify(token, keySet(env), {
+          issuer: `${env.SUPABASE_URL}/auth/v1`,
+          audience: "authenticated",
+          algorithms: ["ES256", "RS256"],
+        });
     return payload.sub && payload.exp ? { userId: payload.sub, exp: payload.exp } : null;
   } catch {
     return null;

@@ -60,6 +60,14 @@ test("서명이 다른 토큰은 거절하고, 만료가 가까우면 갱신한�
   expect(h.cookies.get("__Host-madi_refresh")).not.toBe(refresh);
 });
 
+test("공유 비밀로 서명한 토큰은 Supabase가 인정할 때만 받는다", async () => {
+  h.cookies.delete("__Host-madi_refresh");
+  h.cookies.set("__Host-madi_access", await h.supabase.signShared(OWNER.id));
+  expect((await h.call("GET", "/chats")).status).toBe(200);
+  h.cookies.set("__Host-madi_access", await h.supabase.signShared(OWNER.id, new Uint8Array(32)));
+  expect((await h.call("GET", "/chats")).status).toBe(401);
+});
+
 test("다른 사이트에서 온 변경 요청은 막는다", async () => {
   expect((await h.call("POST", "/chat", { text: "x" }, { origin: "https://evil.example" })).status).toBe(403);
 });
