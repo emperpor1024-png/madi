@@ -54,6 +54,7 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
   let retried = false;
   let stay = true;
   let waited = 0;
+  let shrunk = false;
   return {
     current: () => targets[index]!,
     async chat(messages, tools, allowTools) {
@@ -64,7 +65,10 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
         const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools);
         if ("reply" in result) return result.reply;
         console.error("llm", target.model, result.status, result.detail);
-        if (result.waitMs && waited + result.waitMs <= MAX_WAIT_MS) {
+        if (result.status === 413 && !shrunk) {
+          shrunk = true;
+          shrink(messages);
+        } else if (result.waitMs && waited + result.waitMs <= MAX_WAIT_MS) {
           waited += result.waitMs;
           rules.onWait();
           // 기다리는 동안 처리 권한이 끝나지 않게 먼저 늘린다.
@@ -125,6 +129,15 @@ async function request(target: LlmTarget, messages: LlmMessage[], tools: ToolSpe
   const message = choices?.[0]?.message;
   if (!message) return { status: 502, detail: "empty", transient: true, movable: true };
   return { reply: keepReplayable(message) };
+}
+
+/** 읽은 자료를 줄인다. Groq 무료는 요청 하나가 8,000토큰을 넘으면 받지 않는다. 가장 최근 자료를 더 남긴다. */
+function shrink(messages: LlmMessage[]): void {
+  const read = messages.filter((m) => m.role === "tool");
+  read.forEach((m, i) => {
+    const keep = i === read.length - 1 ? 3500 : 800;
+    if (m.content.length > keep) m.content = `${m.content.slice(0, keep)} …(길어서 뒤를 줄였다)`;
+  });
 }
 
 /**

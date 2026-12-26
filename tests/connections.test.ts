@@ -377,17 +377,32 @@ test("다른 AI로 넘길 수 없는 대화가 분당 한도에 걸리면 알려
   expect(h.state.llmRequests).toHaveLength(1);
 });
 
-test("읽어 온 것을 답에 적지 않고 보여 준 척하면 한 번 바로잡는다", async () => {
+test("읽어 온 제목에 카드나 승인이라는 말이 있어도 맞는 답을 다시 시키지 않는다", async () => {
   await h.call("PUT", "/connections/github", { token: "github_pat_good" });
-  for (const empty of ["알겠습니다.", "최근 커밋을 표시했습니다.", "이미 최신 커밋 정보를 제공했습니다."]) {
-    script({ calls: [["github_list", { repo: "me/app", kind: "commits" }]] }, { content: empty }, { content: "- abcdef1 고침" });
-    expect((await h.say("최근 커밋 보여 줘")).at(-1).message.content).toBe("- abcdef1 고침");
-  }
-  // 짧아도 내용이 있는 답은 그대로 둔다.
   h.state.llmRequests = [];
-  script({ calls: [["github_list", { repo: "me/app", kind: "commits" }]] }, { content: "커밋은 하나입니다." });
-  await h.say("커밋 몇 개야?");
+  script({ calls: [["github_list", { repo: "me/app", kind: "commits" }]] }, { content: "- abcdef1 승인 카드 고침" }, { content: "더 볼 것이 있나요?" });
+  expect((await h.say("최근 커밋 보여 줘")).at(-1).message.content).toBe("- abcdef1 승인 카드 고침");
   expect(h.state.llmRequests).toHaveLength(2);
+});
+
+test("한 번에 보내기에 너무 길면 읽은 자료를 줄여 같은 AI로 이어 간다", async () => {
+  await connectGoogle();
+  await h.call("PUT", "/providers/gemini/key", { key: LLM_KEY });
+  await h.call("PUT", "/providers/tavily/key", { key: SEARCH_KEY });
+  await h.pool.query("insert into notes (user_id, content) select $1, repeat('긴 메모 ', 300) from generate_series(1, 5)", [OWNER.id]);
+  const steps = [
+    { calls: [["search_notes", {}], ["search_notes", {}]] as [string, object][] },
+    new Response("Request too large", { status: 413 }), { content: "정리했습니다: 긴 메모" },
+  ];
+  h.state.llmRequests = [];
+  h.state.llm = () => steps.shift()!;
+  const { message } = (await h.say("메모 정리해 줘")).at(-1);
+  expect(message.content).toBe("정리했습니다: 긴 메모");
+  expect(new Set(h.state.llmRequests.map((r) => r.model)).size).toBe(1);
+  const sizes = h.state.llmRequests.map((r) => r.messages.filter((m) => m.role === "tool").map((m) => m.content.length));
+  expect(sizes[1]!.every((n) => n > 5000)).toBe(true);
+  expect(sizes[2]![0]).toBeLessThan(1000);
+  expect(sizes[2]![1]).toBeLessThan(3600);
 });
 
 test("끝난 승인에는 실행할 인자가 남지 않는다", async () => {

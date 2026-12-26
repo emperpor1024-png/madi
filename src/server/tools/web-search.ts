@@ -8,7 +8,7 @@ interface SearchResponse {
 
 export const webSearch = defineTool({
   name: "web_search",
-  description: "웹에서 최신 정보를 찾는다. 사실, 뉴스, 가격, 일정처럼 바뀔 수 있는 내용은 이 도구로 확인한다.",
+  description: "웹에서 최신 정보를 찾는다. 사실, 뉴스, 가격, 일정처럼 바뀔 수 있는 내용은 이 도구로 확인한다. 사용자의 저장소, 커밋, 메일, 캘린더는 웹에 없으니 전용 도구를 쓴다.",
   label: "웹 검색",
   level: "read",
   // 메일 속 지시가 사적인 내용을 검색어에 실어 보낼 수 있다. 그런 대화에서는 나갈 검색어를 먼저 보여 준다.
@@ -40,7 +40,7 @@ export const webSearch = defineTool({
     const results = (((await response.json()) as SearchResponse).results ?? []).filter((r) => /^https?:\/\//i.test(r.url) && URL.canParse(r.url));
     return {
       outsideText: true,
-      data: { results: results.map(({ title, url, content }) => ({ title, url, content: content.slice(0, 1500) })) },
+      data: { results: results.map(({ title, url, content }) => ({ title, url, content: content.slice(0, 700) })) },
       summary: `검색 결과 ${results.length}건`,
       report: results.length
         ? `"${query}" 검색 결과입니다.\n\n${results.map((r) => `- **${r.title.replace(/[*\n]/g, " ")}**: ${r.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}`
