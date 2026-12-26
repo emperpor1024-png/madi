@@ -1,6 +1,6 @@
 import type { Approval, Source } from "../../shared/types";
 import type { Db } from "../lib/db";
-import { publicMessage, UserError } from "../lib/errors";
+import { publicMessage, Unsure, UserError } from "../lib/errors";
 import type { Tool, ToolContext, ToolResult } from "./tool";
 
 const MAX_LOGGED = 4000;
@@ -13,7 +13,10 @@ type Outcome =
 
 interface ApprovalRow extends Approval {
   args: unknown;
+  pinned: string | null;
 }
+
+const UNSURE = "요청을 보냈지만 결과를 받지 못했습니다. 실제로 처리됐는지 확인해 주세요. 마디가 다시 시도하지는 않습니다.";
 
 /** 모든 도구 실행이 지나가는 문. external 도구는 approve()를 거치지 않고는 실행되지 않는다. */
 export class Gate {
@@ -44,13 +47,13 @@ export class Gate {
       if (!askFirst) {
         return { kind: "result", result: await this.execute(tool, args.data, ctx, { chat_id: turn.chatId }) };
       }
-      const preview = await tool.preview(args.data, ctx);
+      const { pinned = null, ...preview } = await tool.preview(args.data, ctx);
       const row = await this.server.insert<ApprovalRow>("approvals", {
-        user_id: ctx.userId, chat_id: turn.chatId, tool: tool.name, args: args.data, preview,
+        user_id: ctx.userId, chat_id: turn.chatId, tool: tool.name, args: args.data, preview, pinned,
       });
       return { kind: "approval", approval: visible(row) };
     } catch (error) {
-      return { kind: "error", message: publicMessage(error) };
+      return { kind: "error", message: error instanceof Unsure ? UNSURE : publicMessage(error) };
     }
   }
 
@@ -66,10 +69,11 @@ export class Gate {
     let result: ToolResult;
     try {
       if (!tool) throw new UserError("이 작업은 더 이상 지원하지 않습니다.");
-      result = await this.execute(tool, tool.input.parse(row.args), { ...this.base, sawOutsideText: false, sawPersonal: false }, {
+      result = await this.execute(tool, tool.input.parse(row.args), this.approved(row), {
         chat_id: row.chat_id, approval_id: row.id,
       });
     } catch (error) {
+      if (error instanceof Unsure) return { approval: await this.settle(id, { status: "unknown", error: UNSURE }), summary: UNSURE };
       const message = publicMessage(error);
       return {
         approval: await this.settle(id, { status: "failed", error: message }),
@@ -101,18 +105,33 @@ export class Gate {
     return Promise.all(approvals.map(async (approval) => {
       if (approval.status !== "approved") return approval;
       const mine = { user_id: `eq.${this.base.userId}` };
+      const [row] = await this.server.select<ApprovalRow>("approvals", {
+        id: `eq.${approval.id}`, ...mine, status: "eq.approved", decided_at: `lt.${before}`,
+      });
+      if (!row) return approval;
       const [run] = await this.server.select<{ id: string; status: string; error: string | null }>("runs", {
         select: "id,status,error", approval_id: `eq.${approval.id}`, ...mine,
       });
       const patch = !run ? { status: "failed", error: "시작하기 전에 끊겼습니다. 아무것도 실행하지 않았습니다." }
         : run.status === "succeeded" ? { status: "done" }
         : run.status === "failed" ? { status: "failed", error: run.error }
-        : { status: "unknown", error: "실행 중에 끊겨 결과를 알 수 없습니다. 실제로 처리됐는지 확인해 주세요." };
+        : (await this.found(row)) ? { status: "done" }
+        : { status: "unknown", error: UNSURE };
       const [closed] = await this.server.update<ApprovalRow>("approvals",
         { id: `eq.${approval.id}`, ...mine, status: "eq.approved", decided_at: `lt.${before}` }, patch);
       if (!closed) return approval;
       return visible(closed);
     }));
+  }
+
+  private approved(row: ApprovalRow): ToolContext {
+    return { ...this.base, sawOutsideText: false, sawPersonal: false, approvalId: row.id, pinned: row.pinned ?? undefined };
+  }
+
+  /** 멈춘 실행이 남긴 표시를 찾는다. 찾지 못했다고 실행되지 않은 것은 아니다. */
+  private async found(row: ApprovalRow): Promise<boolean> {
+    const tool = this.tools.find((t) => t.name === row.tool);
+    return !!tool && !!(await verified(tool, tool.input.parse(row.args), this.approved(row)));
   }
 
   /** 승인을 따낸 실행 하나만 부른다. 먼저 "모름"으로 마감됐어도 실제 결과로 바로잡고, 확정된 결과는 바꾸지 않는다. */
@@ -155,13 +174,26 @@ export class Gate {
     try {
       result = await tool.run(args, ctx);
     } catch (error) {
-      await finish({ status: "failed", error: publicMessage(error) }).catch((e) => console.error("run log", run.id, e));
-      throw error;
+      const late = error instanceof Unsure ? await verified(tool, args, ctx) : null;
+      if (!late) {
+        await finish({ status: error instanceof Unsure ? "unknown" : "failed", error: error instanceof Unsure ? UNSURE : publicMessage(error) })
+          .catch((e) => console.error("run log", run.id, e));
+        throw error;
+      }
+      result = late;
     }
     // 이미 실행됐으므로 기록에 실패해도 실패로 알리지 않는다. 그러면 사용자가 한 번 더 시킬 수 있다.
     await finish({ status: "succeeded", output: logged(result, quiet) }).catch((error) => console.error("run log", run.id, error));
     return result;
   }
+}
+
+async function verified(tool: Tool, args: unknown, ctx: ToolContext): Promise<ToolResult | null> {
+  if (tool.level !== "external" || !tool.verify) return null;
+  return tool.verify(args, ctx).catch((error) => {
+    console.error("verify", tool.name, error);
+    return null;
+  });
 }
 
 /** 화면에 보낼 부분만 고른다. args에는 메일 본문 같은 것이 들어갈 수 있다. */

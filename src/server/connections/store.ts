@@ -5,7 +5,7 @@ import type { Env } from "../lib/env";
 import { UserError } from "../lib/errors";
 import { inspectToken } from "./github";
 import {
-  CALENDAR, ConnectionExpired, consentUrl, exchangeCode, GMAIL, googleReady, refreshAccess, revoke,
+  CALENDAR, CALENDAR_WRITE, ConnectionExpired, consentUrl, exchangeCode, GMAIL, GMAIL_WRITE, googleReady, refreshAccess, revoke,
 } from "./google";
 
 const TRANSACTION_MS = 10 * 60_000;
@@ -42,6 +42,10 @@ export interface Access {
   scopes: string[];
 }
 
+const SCOPE_LABELS = [
+  [GMAIL, "메일 읽기"], [CALENDAR, "일정 읽기"], [GMAIL_WRITE, "메일 쓰기"], [CALENDAR_WRITE, "일정 쓰기"],
+] as const;
+
 const LABELS = { google: "구글", github: "GitHub" };
 
 /** 연결 번호까지 묶어 암호화하므로, 암호문을 다른 연결로 옮기면 열리지 않는다. */
@@ -71,7 +75,7 @@ export class Connections {
         expired: row?.status === "expired" || (!!row?.expires_at && Date.parse(row.expires_at) < Date.now()),
         expiresAt: row?.expires_at ?? null,
         missing: id === "google" && row
-          ? [...(row.scopes.includes(GMAIL) ? [] : ["메일"]), ...(row.scopes.includes(CALENDAR) ? [] : ["캘린더"])]
+          ? SCOPE_LABELS.filter(([scope]) => !row.scopes.includes(scope)).map(([, label]) => label)
           : [],
       };
     });

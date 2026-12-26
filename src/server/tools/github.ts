@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { githubGet } from "../connections/github";
-import { defineTool } from "../engine/tool";
+import { githubGet, githubPost } from "../connections/github";
+import { defineTool, type ToolContext, type ToolResult } from "../engine/tool";
 
 const repo = z.string().regex(/^([\w.-]{1,100}\/)?[\w.-]{1,100}$/).refine((r) => !r.split("/").some((s) => /^\.+$/.test(s)))
   .describe("주인/이름. 사용자 자신의 저장소면 이름만 써도 된다. 예: octocat/hello, hello");
@@ -12,7 +12,7 @@ interface Issue {
   number: number; title: string; state: string; body: string | null; html_url: string; updated_at: string; comments: number;
   user: { login: string } | null; labels: { name: string }[]; pull_request?: { merged_at: string | null };
 }
-interface Comment { user: { login: string } | null; created_at: string; body: string | null }
+interface Comment { html_url: string; user: { login: string } | null; created_at: string; body: string | null }
 interface Commit { sha: string; html_url: string; commit: { message: string; author: { name: string; date: string } | null } }
 
 const firstLine = (text: string) => text.split("\n")[0]!.slice(0, 200);
@@ -97,5 +97,80 @@ export const githubRead = defineTool({
       summary: `#${number}을 읽었습니다.`,
       sources: [{ title: `#${number} ${issue.title}`, url: issue.html_url }],
     };
+  },
+});
+
+const DAY_MS = 86_400_000;
+const post = z.string().trim().min(1).max(20_000);
+
+/** 화면에 보이지 않는 표시. 결과를 모를 때 이 글이 올라갔는지 정확히 가려낸다. */
+const mark = (ctx: ToolContext) => `<!-- madi:${ctx.approvalId} -->`;
+const signed = (body: string, ctx: ToolContext) => `${body}\n\n${mark(ctx)}`;
+
+const posted = (what: string, title: string, url: string): ToolResult => ({
+  outsideText: false, personal: true, data: { done: true }, summary: what, report: `${what}\n\n${title}`, sources: [{ title, url }],
+});
+const issuePosted = (issue: Issue) => posted("GitHub에 이슈를 올렸습니다.", `#${issue.number} ${issue.title}`, issue.html_url);
+const commentPosted = (number: number, url: string) => posted("GitHub에 댓글을 달았습니다.", `#${number}에 단 댓글`, url);
+
+export const githubIssue = defineTool({
+  name: "github_create_issue",
+  description: "저장소에 새 이슈를 올린다.",
+  label: "GitHub 이슈 올리기",
+  level: "external",
+  needs: "github",
+  input: z.object({ repo, title: z.string().trim().min(1).max(250), body: post }),
+  async preview({ repo: name, title, body }, ctx) {
+    const { token, account } = await ctx.access("github");
+    const { data } = await githubGet<Repo>(token, `/repos/${fullName(name, account)}`);
+    return {
+      title: "이 이슈를 올릴까요?",
+      fields: [
+        { label: "저장소", value: `${data.full_name} (${data.private ? "비공개" : "공개. 누구나 볼 수 있습니다"})` },
+        { label: "제목", value: title }, { label: "내용", value: body },
+      ],
+      confirm: "올리기",
+    };
+  },
+  async run({ repo: name, title, body }, ctx) {
+    const { token, account } = await ctx.access("github");
+    return issuePosted(await githubPost<Issue>(token, `/repos/${fullName(name, account)}/issues`, { title, body: signed(body, ctx) }));
+  },
+  async verify({ repo: name }, ctx) {
+    const { token, account } = await ctx.access("github");
+    const { data } = await githubGet<Issue[]>(token, `/repos/${fullName(name, account)}/issues?state=all&sort=created&per_page=20`);
+    const found = data.find((i) => i.body?.includes(mark(ctx)));
+    return found ? issuePosted(found) : null;
+  },
+});
+
+export const githubComment = defineTool({
+  name: "github_comment",
+  description: "이슈나 PR에 댓글을 단다.",
+  label: "GitHub 댓글 달기",
+  level: "external",
+  needs: "github",
+  input: z.object({ repo, number: z.number().int().positive(), body: post }),
+  async preview({ repo: name, number, body }, ctx) {
+    const { token, account } = await ctx.access("github");
+    const full = fullName(name, account);
+    const { data } = await githubGet<Issue>(token, `/repos/${full}/issues/${number}`);
+    return {
+      title: "이 댓글을 달까요?",
+      fields: [{ label: "어디에", value: `${full} #${number}\n${data.title}` }, { label: "내용", value: body }],
+      confirm: "댓글 달기",
+    };
+  },
+  async run({ repo: name, number, body }, ctx) {
+    const { token, account } = await ctx.access("github");
+    const comment = await githubPost<Comment>(token, `/repos/${fullName(name, account)}/issues/${number}/comments`, { body: signed(body, ctx) });
+    return commentPosted(number, comment.html_url);
+  },
+  async verify({ repo: name, number }, ctx) {
+    const { token, account } = await ctx.access("github");
+    const since = new Date(Date.now() - DAY_MS).toISOString();
+    const { data } = await githubGet<Comment[]>(token, `/repos/${fullName(name, account)}/issues/${number}/comments?per_page=100&since=${since}`);
+    const found = data.find((c) => c.body?.includes(mark(ctx)));
+    return found ? commentPosted(number, found.html_url) : null;
   },
 });

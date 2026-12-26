@@ -15,23 +15,24 @@ export interface Part {
   parts?: Part[];
 }
 
-interface Mail {
+export interface Mail {
   id: string;
+  threadId?: string;
   snippet?: string;
   labelIds?: string[];
   payload?: Part;
 }
 
-async function gmail(ctx: ToolContext): Promise<string> {
+export async function gmail(ctx: ToolContext): Promise<string> {
   const { token, scopes } = await ctx.access("google");
   if (!scopes.includes(GMAIL)) throw new UserError("메일을 읽을 권한이 없습니다. 설정에서 구글을 다시 연결하고 메일 항목을 체크해 주세요.");
   return token;
 }
 
-const header = (mail: Mail, name: string) =>
+export const header = (mail: Mail, name: string) =>
   mail.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
-const link = (id: string) => `https://mail.google.com/mail/u/0/#all/${id}`;
+export const link = (id: string) => `https://mail.google.com/mail/u/0/#all/${id}`;
 
 function decode(data: string): string {
   const cut = data.slice(0, DECODE_CHARS - (DECODE_CHARS % 4)).replace(/-/g, "+").replace(/_/g, "/");
@@ -113,6 +114,7 @@ export const readMail = defineTool({
       personal: true,
       data: {
         from: header(mail, "from"), to: header(mail, "to").slice(0, 500), subject, date: header(mail, "date"),
+        ...(header(mail, "reply-to") ? { reply_to: header(mail, "reply-to").slice(0, 500) } : {}),
         body: text.slice(0, BODY_CHARS) || mail.snippet || "", cut: text.length > BODY_CHARS, attachments,
       },
       summary: "메일 한 통을 읽었습니다.",

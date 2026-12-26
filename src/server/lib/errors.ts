@@ -10,3 +10,6 @@ export function publicMessage(error: unknown): string {
   console.error(error);
   return "처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 }
+
+/** 밖으로 보낸 요청이 처리됐는지 모른다. 실패로 다루면 사용자가 두 번 보낼 수 있다. */
+export class Unsure extends Error {}

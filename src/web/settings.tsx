@@ -3,10 +3,10 @@ import type { ConnectionState, ProviderState, Settings } from "../shared/types";
 import { api } from "./api";
 import { messageOf, Page, useLoad } from "./ui";
 
-/** 필요한 권한이 모두 "읽기"로 골라진 채 열린다. */
+/** 필요한 권한이 골라진 채 열린다. 쓰기는 이슈와 댓글뿐이다. */
 const GITHUB_TOKEN_URL = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
-  name: "madi", description: "마디에서 읽기만", expires_in: "366",
-  contents: "read", issues: "read", pull_requests: "read",
+  name: "madi", description: "마디에서 읽기와 이슈 쓰기", expires_in: "366",
+  contents: "read", issues: "write", pull_requests: "read",
 })}`;
 
 export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
@@ -24,7 +24,7 @@ export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
       <h2>연결</h2>
       {google && <Google state={google} onChange={setConnections} />}
       {github && <Github state={github} onChange={setConnections} />}
-      <p class="hint">읽기만 합니다. 메일을 보내거나 일정을 고치지 않습니다. 읽은 내용은 답을 만들 때 고른 AI로 보냅니다. Gemini 무료 키로 보낸 내용은 구글이 제품 개선에 쓰고 사람이 볼 수도 있습니다.</p>
+      <p class="hint">메일을 보내거나 일정과 GitHub에 쓰는 일은 카드에서 승인한 것만 합니다. 읽은 내용은 답을 만들 때 고른 AI로 보냅니다. Gemini 무료 키로 보낸 내용은 구글이 제품 개선에 쓰고 사람이 볼 수도 있습니다.</p>
       <h2>AI 키</h2>
       {section("llm")}
       {(data?.filter((p) => p.kind === "llm" && p.saved).length ?? 0) > 1 && <SwitchAi />}
@@ -157,7 +157,7 @@ function Github({ state, onChange }: ConnectionProps) {
           });
         }}>
           <label>GitHub 토큰<input name="token" type="password" autocomplete="off" required minLength={10} /></label>
-          <p class="hint"><a href={GITHUB_TOKEN_URL} target="_blank" rel="noreferrer">읽기 전용 토큰 만들기</a>를 열고 Repository access에서 볼 저장소를 고릅니다.</p>
+          <p class="hint"><a href={GITHUB_TOKEN_URL} target="_blank" rel="noreferrer">토큰 만들기</a>를 열고 Repository access에서 쓸 저장소를 고릅니다. 이슈와 댓글을 쓰려면 Issues가 Read and write여야 합니다.</p>
           <div class="actions"><button class="primary" disabled={busy}>{busy ? "확인하는 중" : "연결"}</button></div>
         </form>
       )}

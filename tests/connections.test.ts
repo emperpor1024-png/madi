@@ -14,7 +14,7 @@ beforeEach(async () => {
   h.env.GOOGLE_CLIENT_ID = "google-id";
   Object.assign(h.services, {
     challenge: "", revoked: [], refreshes: 0, refreshError: "", expiresIn: 3600, queries: [], codeUsed: false,
-    scope: "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly",
+    scope: "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events",
   });
   await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
   await h.call("PUT", "/providers/groq/key", { key: LLM_KEY });
@@ -62,7 +62,7 @@ test("구글을 PKCE와 짧은 쿠키로 연결하고, 토큰은 암호문으로
   expect(url.origin).toBe("https://accounts.google.com");
   expect(url.searchParams.get("code_challenge_method")).toBe("S256");
   expect(url.searchParams.get("redirect_uri")).toBe("https://madi.test/api/oauth/google/callback");
-  expect(url.searchParams.get("scope")).not.toMatch(/send|modify|compose|auth\/calendar( |$)/);
+  expect(url.searchParams.get("scope")).not.toMatch(/mail\.google\.com|modify|auth\/calendar( |$)/);
   const { rows: [pending] } = await h.pool.query("select * from oauth_transactions");
   expect(JSON.stringify(pending)).not.toContain(url.searchParams.get("state"));
   expect(JSON.stringify(pending)).not.toContain(h.cookies.get(OAUTH));
@@ -96,7 +96,7 @@ test("다른 브라우저, 다시 쓴 state, 지난 요청, 취소는 연결되�
 test("권한을 일부만 주면 빠진 것을 알려 주고, 하나도 없으면 연결하지 않는다", async () => {
   h.services.scope = "openid email https://www.googleapis.com/auth/calendar.readonly";
   await connectGoogle();
-  expect((await google()).missing).toEqual(["메일"]);
+  expect((await google()).missing).toEqual(["메일 읽기", "메일 쓰기", "일정 쓰기"]);
   script({ calls: [["search_mail", {}]] }, { content: "끝" });
   await h.say("메일 봐 줘");
   expect(lastToolResult().error).toContain("메일을 읽을 권한이 없습니다");

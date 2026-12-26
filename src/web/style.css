@@ -98,7 +98,9 @@ th, td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var
 .approval dl { margin: 10px 0 16px; }
 .approval dl div + div { margin-top: 8px; }
 .approval dt { font-size: 14px; color: var(--soft); }
-.approval dd { white-space: pre-wrap; max-height: 45vh; overflow-y: auto; }
+/* 승인 전에는 접거나 자르지 않는다. 버튼에 닿기 전에 전체를 지나가게 된다. */
+.approval dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval.settled dd { max-height: 45vh; overflow-y: auto; }
 .approval.settled { border: 0; background: var(--shade); }
 .approval.settled dl { margin-bottom: 10px; }
 .verdict { font-weight: 600; font-size: 15px; }

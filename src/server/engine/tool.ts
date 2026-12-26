@@ -14,6 +14,10 @@ export interface ToolContext {
   sawOutsideText: boolean;
   /** 이 대화에 메일, 일정, GitHub 내용이 나왔는지 */
   sawPersonal: boolean;
+  /** 승인받아 실행할 때만 있다. 밖에 남기는 고유 표시로 써서, 결과를 모를 때 정말 처리됐는지 찾는다. */
+  approvalId?: string;
+  /** 미리보기를 만들 때 본 대상의 판 */
+  pinned?: string;
 }
 
 export interface ToolResult {
@@ -41,7 +45,7 @@ interface Base<S extends z.ZodType> {
   run(args: z.output<S>, ctx: ToolContext): Promise<ToolResult>;
 }
 
-type PreviewOf<S extends z.ZodType> = (args: z.output<S>, ctx: ToolContext) => Promise<Preview>;
+type PreviewOf<S extends z.ZodType> = (args: z.output<S>, ctx: ToolContext) => Promise<Preview & { pinned?: string }>;
 
 /**
  * read: 읽기만 한다. own: 내 데이터만 더한다. 둘은 바로 실행한다.
@@ -55,7 +59,11 @@ export type Tool<S extends z.ZodType = z.ZodType> = Base<S> &
     | { level: "read"; afterPersonal: "approve"; preview: PreviewOf<S> }
     | { level: "own"; afterOutsideText: "allow" }
     | { level: "own"; afterOutsideText: "approve"; preview: PreviewOf<S> }
-    | { level: "external"; preview: PreviewOf<S> }
+    | {
+      level: "external"; preview: PreviewOf<S>;
+      /** 실행했는지 모를 때 approvalId로 남긴 표시를 찾는다. 정확히 맞는 것이 있을 때만 결과를 돌려준다. */
+      verify?(args: z.output<S>, ctx: ToolContext): Promise<ToolResult | null>;
+    }
   );
 
 export function defineTool<S extends z.ZodType>(tool: Tool<S>): Tool {

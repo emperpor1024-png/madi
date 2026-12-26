@@ -1,9 +1,12 @@
 import { decodeJwt } from "jose";
 import type { Env } from "../lib/env";
-import { UserError } from "../lib/errors";
+import { Unsure, UserError } from "../lib/errors";
 
 export const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 export const CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+/** 초안 저장과 보내기 */
+export const GMAIL_WRITE = "https://www.googleapis.com/auth/gmail.compose";
+export const CALENDAR_WRITE = "https://www.googleapis.com/auth/calendar.events";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
@@ -29,7 +32,7 @@ export function consentUrl(env: Env, input: { redirectUri: string; state: string
     client_id: env.GOOGLE_CLIENT_ID!,
     redirect_uri: input.redirectUri,
     response_type: "code",
-    scope: ["openid", "email", GMAIL, CALENDAR].join(" "),
+    scope: ["openid", "email", GMAIL, CALENDAR, GMAIL_WRITE, CALENDAR_WRITE].join(" "),
     state: input.state,
     code_challenge: input.challenge,
     code_challenge_method: "S256",
@@ -85,6 +88,7 @@ function fail(status: number, detail: string): UserError {
   if (detail.includes("accessNotConfigured") || detail.includes("SERVICE_DISABLED")) {
     return new UserError("구글 프로젝트에서 이 API가 꺼져 있습니다. Google Cloud 콘솔에서 Gmail API와 Google Calendar API를 켜 주세요.", 502);
   }
+  if (status === 412) return new UserError("카드를 만든 뒤에 내용이 바뀌어 실행하지 않았습니다. 다시 부탁해 주세요.");
   if (status === 404) return new UserError("구글에서 찾을 수 없습니다.", 404);
   if (status === 401) return new UserError("구글이 연결을 거절했습니다. 설정에서 다시 연결해 주세요.", 502);
   if (status === 403 || status === 429) return new UserError("구글이 요청을 거절했습니다. 권한이 없거나 요청이 너무 잦습니다.", 502);
@@ -97,6 +101,25 @@ export async function googleGet<T>(accessToken: string, path: string): Promise<T
   });
   if (!response.ok) throw fail(response.status, await response.text());
   return response.json();
+}
+
+/** 쓰기 요청. 거절된 것이 분명하면 UserError, 처리됐을 수도 있으면 Unsure를 던진다. 다시 보내지 않는다. */
+export async function googleWrite<T>(
+  accessToken: string, method: "POST" | "PATCH", path: string, body: object, headers: Record<string, string> = {},
+): Promise<T> {
+  try {
+    const response = await fetch(`https://www.googleapis.com${path}`, {
+      method, headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", ...headers },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(25_000),
+    });
+    if (response.ok) return (await response.json()) as T;
+    // 409는 같은 번호가 이미 있다는 뜻이라, 먼저 보낸 것이 처리됐을 수 있다.
+    if (response.status < 500 && response.status !== 409) throw fail(response.status, await response.text());
+    throw new Unsure(`google ${response.status}`);
+  } catch (error) {
+    if (error instanceof UserError) throw error;
+    throw new Unsure("google", { cause: error });
+  }
 }
 
 /**

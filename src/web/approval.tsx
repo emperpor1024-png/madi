@@ -5,7 +5,7 @@ import { messageOf } from "./ui";
 
 const SETTLED: Record<string, string> = {
   approved: "실행하는 중",
-  unknown: "실행됐는지 알 수 없습니다",
+  unknown: "확인 필요",
   done: "승인함",
   failed: "승인했지만 실행하지 못했습니다",
   cancelled: "취소함",
