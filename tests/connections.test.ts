@@ -312,3 +312,22 @@ test("메일을 보고 적은 메모는 다른 대화에서 읽어도 사적인 
   script({ calls: [["search_notes", {}]] }, { content: "끝" });
   expect((await h.say("메모 보여 줘")).at(-1).message.meta.personal).toBe(true);
 });
+
+test("메일을 보고 적은 메모는 실행 기록에 남지 않고, 끊긴 차례를 다시 시도할 때는 두 번 적지 않는다", async () => {
+  await connectGoogle();
+  let step = 0;
+  h.state.llm = () => [{ calls: [["read_mail", { id: "mail0001" }]] }, { calls: [["save_note", { content: "견적 30만원" }]] }][step++] as never
+    ?? new Response("bad", { status: 400 });
+  const [{ id: chatId }] = await h.say("견적 적어 둬");
+  h.state.llm = () => ({ content: "적었습니다." });
+  await h.call("POST", "/chat", { chatId });
+  expect(h.state.llmRequests.at(-1)!.messages[0]!.content).toContain('save_note {"tags":[],"content":"견적 30만원"}');
+  expect(await count("notes")).toBe(1);
+  expect(JSON.stringify((await h.pool.query("select * from runs")).rows)).not.toContain("30만원");
+
+  script({ calls: [["remember", { kind: "value", key: "견적", value: "30만원" }]] }, { content: "카드에서 확인" });
+  const { approval } = (await h.say("기억해", chatId)).find((e) => e.t === "approval");
+  await h.call("POST", `/approvals/${approval.id}/approve`);
+  expect(await count("memories")).toBe(1);
+  expect(JSON.stringify((await h.pool.query("select * from runs")).rows)).not.toContain("30만원");
+});

@@ -124,8 +124,19 @@ export class Gate {
     return visible(settled!);
   }
 
+  /**
+   * 사적인 대화에서 한 쓰기의 인자는 끊긴 차례를 다시 시도할 때만 필요하다. 차례가 잘 끝나면 지운다.
+   * 메모와 기억은 원래 자리에 남아 있다.
+   */
+  async forget(chatId: string): Promise<void> {
+    const tools = this.tools.filter((t) => t.level !== "read").map((t) => t.name);
+    await this.server.update("runs", {
+      user_id: `eq.${this.base.userId}`, chat_id: `eq.${chatId}`, tool: `in.(${tools.join(",")})`, status: "neq.running",
+    }, { input: {}, output: null }).catch((error) => console.error("forget", chatId, error));
+  }
+
   private async read(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
-    const quiet = isPrivate(tool, ctx, false);
+    const quiet = isPrivate(tool, ctx);
     const started_at = new Date().toISOString();
     const log = (outcome: object) => this.server.insert("runs", {
       user_id: this.base.userId, tool: tool.name, input: quiet ? {} : args, ...link, started_at, finished_at: new Date().toISOString(), ...outcome,
@@ -141,9 +152,10 @@ export class Gate {
   }
 
   private async execute(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
-    const quiet = isPrivate(tool, ctx, "approval_id" in link);
     // 바로 하는 읽기는 끝난 뒤 한 번만 적는다. 중간에 끊겨도 잃을 것이 없고, 외부 호출을 한 번 아낀다.
     if (tool.level === "read" && !("approval_id" in link)) return this.read(tool, args, ctx, link);
+    // 승인받은 일의 인자는 승인 기록에 이미 있다. 여기에 또 베껴 두지 않는다.
+    const quiet = "approval_id" in link;
     const mine = { user_id: `eq.${this.base.userId}` };
     const run = await this.server.insert<{ id: string }>("runs", {
       user_id: this.base.userId, tool: tool.name, input: quiet ? {} : args, ...link,
@@ -168,12 +180,9 @@ function visible({ id, chat_id, tool, preview, status, error, expires_at }: Appr
   return { id, chat_id, tool, preview, status, error, expires_at };
 }
 
-/**
- * 인자와 결과에 사적인 내용이 있을 수 있는 읽기인지. 그런 실행은 무엇을 언제 했는지만 적는다.
- * 쓰기는 다시 시도할 때 무엇을 이미 했는지 알려 줘야 하므로 인자를 남긴다.
- */
-function isPrivate(tool: Tool, ctx: ToolContext, approved: boolean): boolean {
-  return tool.level === "read" && (!!tool.needs || ctx.sawPersonal || (approved && "afterPersonal" in tool));
+/** 인자와 결과에 사적인 내용이 있을 수 있는 읽기인지. 그런 실행은 무엇을 언제 했는지만 적는다. */
+function isPrivate(tool: Tool, ctx: ToolContext): boolean {
+  return tool.level === "read" && (!!tool.needs || ctx.sawPersonal);
 }
 
 function logged(result: ToolResult, quiet: boolean): { summary: string; data?: unknown; sources?: Source[] } {

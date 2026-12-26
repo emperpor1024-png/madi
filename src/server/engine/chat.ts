@@ -26,14 +26,14 @@ interface Deps {
  * 읽기 도구는 다시 해도 되므로 알리지 않는다.
  */
 async function alreadyDone(db: Db, chatId: string, since: string): Promise<string> {
-  const runs = await db.select<{ tool: string; input: unknown }>("runs", {
-    select: "tool,input", chat_id: `eq.${chatId}`, status: "eq.succeeded", started_at: `gt.${since}`,
+  const runs = await db.select<{ tool: string; input: object; approval_id: string | null }>("runs", {
+    select: "tool,input,approval_id", chat_id: `eq.${chatId}`, status: "eq.succeeded", started_at: `gt.${since}`,
     order: "started_at.asc", limit: 10,
   });
   const changes = runs.filter((r) => TOOLS.find((t) => t.name === r.tool)?.level !== "read");
   if (!changes.length) return "";
   return "\n\n직전 시도는 중간에 끊겼다. 아래 일은 이미 실행됐으니 되풀이하지 말고 나머지만 한다.\n"
-    + changes.map((r) => `- ${r.tool} ${JSON.stringify(r.input).slice(0, 500)}`).join("\n");
+    + changes.map((r) => `- ${r.tool} ${r.approval_id ? "(사용자가 승인해 실행됨)" : JSON.stringify(r.input).slice(0, 500)}`).join("\n");
 }
 
 export const DEFAULT_SETTINGS: Settings = { switch_ai: "public" };
@@ -96,6 +96,6 @@ export async function answer(
   if (!(await lease.renew())) return;
   // 화면을 닫아도 답은 저장되고, 다시 열면 보인다.
   const message = await db.insert<Message>("messages", { chat_id: chatId, role: "assistant", content, meta });
-  await lease.release();
+  await Promise.all([lease.release(), taint.personal && !meta.error ? deps.gate.forget(chatId) : undefined]);
   emit({ t: "message", message });
 }
