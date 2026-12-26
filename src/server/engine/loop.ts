@@ -18,6 +18,8 @@ interface Turn {
   keepLease(): Promise<void>;
   /** 지금 쓰는 AI에게 메일, 일정, GitHub 내용을 보여도 되는지 */
   personalAllowed(): boolean;
+  /** 이 대화에 승인 카드가 나온 적이 있는지 */
+  hasCards: boolean;
   chatId: string;
   messages: LlmMessage[];
   onTool(label: string): void;
@@ -34,11 +36,18 @@ export async function runTurn(turn: Turn): Promise<string> {
   const messages = [...turn.messages];
   const { traces, approvals, taint } = turn;
   let calls = 0;
+  let nudged = false;
 
   for (let step = 0; ; step++) {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
     const reply = await turn.llm.chat(messages, turn.specs, allowTools);
     if (!allowTools || !reply.tool_calls?.length) {
+      // 도구를 부르지 않고 "카드에서 승인해 달라"고만 답하는 모델이 있다. 카드가 없는 대화라면 한 번 바로잡는다.
+      if (allowTools && !nudged && !turn.hasCards && !approvals.length && /카드/.test(reply.content ?? "") && /승인|확인|버튼/.test(reply.content ?? "")) {
+        nudged = true;
+        messages.push(reply, { role: "user", content: "[앱의 알림] 도구를 부르지 않아 승인 카드가 없다. 부탁받은 일에 맞는 도구를 지금 부르거나, 도구가 필요 없으면 카드 이야기 없이 답한다." });
+        continue;
+      }
       return reply.content?.trim() || "답을 만들지 못했습니다. 다시 말씀해 주세요.";
     }
     messages.push(reply);

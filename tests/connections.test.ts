@@ -331,3 +331,27 @@ test("메일을 보고 적은 메모는 실행 기록에 남지 않고, 끊긴 �
   expect(await count("memories")).toBe(1);
   expect(JSON.stringify((await h.pool.query("select * from runs")).rows)).not.toContain("30만원");
 });
+
+test("도구를 부르지 않고 카드만 말하면 한 번 바로잡아 실제로 읽게 한다", async () => {
+  await connectGoogle();
+  script({ content: "카드에서 승인해 주세요." }, { calls: [["search_mail", { limit: 3 }]] }, { content: "두 통입니다." });
+  const events = await h.say("최근 메일 3개 제목만 알려 줘");
+  expect(events.at(-1).message.content).toBe("두 통입니다.");
+  expect(events.at(-1).message.meta.tools).toHaveLength(1);
+
+  // 되풀이해도 끝없이 묻지 않는다.
+  h.state.llmRequests = [];
+  h.state.llm = () => ({ content: "카드에서 승인해 주세요." });
+  await h.say("메일");
+  expect(h.state.llmRequests).toHaveLength(2);
+
+  // 기다리는 카드가 정말 있으면 그대로 둔다.
+  script({ calls: [["search_notes", {}]] }, { content: "끝" });
+  await h.call("PUT", "/providers/tavily/key", { key: SEARCH_KEY });
+  script({ calls: [["search_mail", {}], ["web_search", { query: "x" }]] }, { content: "카드에서 확인해 주세요." });
+  const [{ id }] = await h.say("찾아 줘");
+  h.state.llmRequests = [];
+  h.state.llm = () => ({ content: "카드의 승인 버튼을 눌러 주세요." });
+  await h.say("승인", id);
+  expect(h.state.llmRequests).toHaveLength(1);
+});

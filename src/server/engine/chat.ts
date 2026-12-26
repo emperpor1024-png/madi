@@ -80,6 +80,7 @@ export async function answer(
     content = await runTurn({
       llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId,
       keepLease: () => lease.keep(),
+      hasCards: recent.some((m) => m.meta.approvals?.length),
       personalAllowed: () => llm.current() === targets[0] || policy === "always",
       messages: [{ role: "system", content: systemPrompt(memories, connected) + done }, ...history],
       traces: meta.tools, approvals: meta.approvals, taint,
