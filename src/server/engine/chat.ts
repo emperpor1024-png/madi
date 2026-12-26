@@ -59,6 +59,7 @@ export async function answer(
   const { chatId } = turn;
   let content = "";
   const meta: MessageMeta & { tools: ToolTrace[]; approvals: string[] } = { tools: [], approvals: [] };
+  const taint = { outside: false };
   try {
     const recent = (await db.select<Message>("messages", {
       select: "id,role,content,meta,created_at", chat_id: `eq.${chatId}`, order: "id.desc", limit: HISTORY_MESSAGES,
@@ -70,6 +71,8 @@ export async function answer(
       recall(db, lastUser.content),
       turn.retry ? alreadyDone(db, chatId, lastUser.created_at) : "",
     ]);
+    // 웹을 읽고 쓴 답이 이번에 읽을 대화에 남아 있으면 그 글도 밖에서 온 것으로 본다.
+    taint.outside = recent.some((m) => m.meta.outside);
     const history: LlmMessage[] = recent
       .filter((m) => !m.meta.error && m.content)
       .map((m) => ({ role: m.role, content: m.content.slice(0, HISTORY_CHARS) }));
@@ -77,13 +80,14 @@ export async function answer(
     content = await runTurn({
       llm: createLlm(target), gate: deps.gate, tools: TOOLS, chatId,
       messages: [{ role: "system", content: systemPrompt(memories) + done }, ...history],
-      traces: meta.tools, approvals: meta.approvals,
+      traces: meta.tools, approvals: meta.approvals, taint,
       onTool: (label) => emit({ t: "tool", label }),
       onApproval: (approval: Approval) => emit({ t: "approval", approval }),
     });
   } catch (error) {
     meta.error = publicMessage(error);
   }
+  if (taint.outside) meta.outside = true;
   // 화면을 닫아도 답은 저장되고, 다시 열면 보인다.
   const message = await db.insert<Message>("messages", { chat_id: chatId, role: "assistant", content, meta });
   await db.update("chats", { id: `eq.${chatId}` }, { updated_at: new Date().toISOString() });

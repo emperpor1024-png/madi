@@ -32,6 +32,8 @@ export interface ToolTrace {
 export interface MessageMeta {
   tools?: ToolTrace[];
   approvals?: string[];
+  /** 남이 쓴 글(웹, 메일)을 읽고 쓴 답 */
+  outside?: boolean;
   error?: string;
 }
 

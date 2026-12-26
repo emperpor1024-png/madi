@@ -21,6 +21,8 @@ interface Turn {
   /** 중간에 실패해도 그때까지 한 일이 남도록, 부르는 쪽이 만든 목록에 적는다. */
   traces: ToolTrace[];
   approvals: string[];
+  /** 남이 쓴 글이 지금 읽는 대화에 들어 있는지. 도구가 밖의 글을 가져오면 true가 된다. */
+  taint: { outside: boolean };
 }
 
 export function toolSpecs(tools: Tool[]): ToolSpec[] {
@@ -34,9 +36,8 @@ export function toolSpecs(tools: Tool[]): ToolSpec[] {
 export async function runTurn(turn: Turn): Promise<string> {
   const messages = [...turn.messages];
   const specs = toolSpecs(turn.tools);
-  const { traces, approvals } = turn;
+  const { traces, approvals, taint } = turn;
   let calls = 0;
-  let sawOutsideText = false;
 
   for (let step = 0; ; step++) {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
@@ -58,11 +59,11 @@ export async function runTurn(turn: Turn): Promise<string> {
       if (tool) turn.onTool(tool.label);
 
       const outcome = await turn.gate.request(call.function.name, call.function.arguments, {
-        chatId: turn.chatId, sawOutsideText,
+        chatId: turn.chatId, sawOutsideText: taint.outside,
       });
       const label = tool?.label ?? call.function.name;
       if (outcome.kind === "result") {
-        sawOutsideText ||= outcome.result.outsideText;
+        taint.outside ||= outcome.result.outsideText;
         traces.push({ tool: call.function.name, label, ok: true, sources: outcome.result.sources });
         respond(outcome.result.data);
       } else if (outcome.kind === "approval") {

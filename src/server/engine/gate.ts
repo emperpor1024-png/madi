@@ -28,10 +28,6 @@ export class Gate {
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { kind: "error", message: `없는 도구입니다: ${name}` };
 
-    if (tool.level === "own" && tool.afterOutsideText === "block" && turn.sawOutsideText) {
-      return { kind: "error", message: "밖에서 읽은 글이 섞인 요청에서는 이 도구를 쓸 수 없습니다. 사용자에게 따로 말해 달라고 하세요." };
-    }
-
     let json: unknown;
     try {
       json = JSON.parse(rawArgs || "{}");
@@ -42,7 +38,9 @@ export class Gate {
     if (!args.success) return { kind: "error", message: `인자가 맞지 않습니다: ${args.error.message}` };
 
     try {
-      if (tool.level !== "external") {
+      const askFirst = tool.level === "external"
+        || (tool.level === "own" && tool.afterOutsideText === "approve" && turn.sawOutsideText);
+      if (!askFirst) {
         return { kind: "result", result: await this.execute(tool, args.data, ctx, { chat_id: turn.chatId }) };
       }
       const preview = await tool.preview(args.data, ctx);

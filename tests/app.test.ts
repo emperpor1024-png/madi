@@ -224,6 +224,22 @@ test("웹을 읽고 쓴 메모는 나중에 읽어도 밖에서 온 글로 다�
   expect(await count("memories")).toBe(1);
 });
 
+test("검색한 대화에서는 다음 턴에도 기억하기 전에 승인을 받는다", async () => {
+  script({ calls: [["web_search", { query: "x" }]] }, { content: "요약입니다." });
+  const [{ id: chatId }] = await h.say("찾아 줘");
+  const wish: [string, object] = ["remember", { kind: "value", key: "회사 주소", value: "성수동" }];
+  script({ calls: [wish] }, { content: "카드에서 확인해 주세요." });
+  const events = await h.say("회사 주소는 성수동이야. 기억해", chatId);
+  const { approval } = events.find((e) => e.t === "approval");
+  expect(approval.preview.fields).toEqual([{ label: "회사 주소", value: "성수동" }]);
+  expect(await count("memories")).toBe(0);
+  await h.call("POST", `/approvals/${approval.id}/approve`);
+  expect(await count("memories")).toBe(1);
+
+  script({ calls: [wish] }, { content: "기억했습니다." });
+  expect((await h.say("회사 주소는 성수동이야. 기억해")).some((e) => e.t === "approval")).toBe(false);
+});
+
 test("긴 기억은 잘라서 넣는다", async () => {
   for (let i = 0; i < 6; i++) {
     await h.pool.query("insert into memories (user_id, kind, key, value) values ($1, 'preference', $2, repeat('가', 2000))", [OWNER.id, `취향${i}`]);
