@@ -35,6 +35,9 @@ export class Push {
   async subscribe(endpoint: string, origin: string): Promise<void> {
     const url = URL.canParse(endpoint) ? new URL(endpoint) : null;
     if (url?.protocol !== "https:" || !HOSTS.test(url.hostname)) throw new UserError("이 브라우저의 알림은 지원하지 않습니다.");
+    // 이미 켠 기기라면 아직 띄우지 못한 알림이 있을 수 있으니 받은 곳을 그대로 둔다.
+    const [known] = await this.server.update("push_subscriptions", { endpoint: `eq.${endpoint}`, user_id: `eq.${this.userId}` }, { origin });
+    if (known) return;
     // 켜기 전의 알림까지 한꺼번에 받지 않게, 지금까지의 것은 받은 것으로 친다.
     const [last] = await this.server.select<{ id: number }>("alerts", { select: "id", user_id: `eq.${this.userId}`, order: "id.desc", limit: 1 });
     await this.server.insert("push_subscriptions", { endpoint, user_id: this.userId, origin, last_alert: last?.id ?? 0 }, "endpoint");

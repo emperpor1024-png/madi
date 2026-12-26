@@ -38,7 +38,7 @@ export function fakeServices() {
     sent: [] as { raw: string; threadId?: string }[],
     events: {} as Record<string, Record<string, unknown>>,
     /** 채우면 기본 메일함 대신 쓴다. 최신이 앞이다. broken은 잠깐 읽지 못하는 메일 */
-    inbox: null as string[] | null, broken: [] as string[],
+    inbox: null as string[] | null, /** 받은 때(초) */ receivedAt: null as Record<string, number> | null, broken: [] as string[],
     /** 채우면 기본 이슈 목록 대신 쓴다. */
     issues: null as { number: number; title: string; state: string; updated_at: string; html_url: string }[] | null,
     pushes: [] as { host: string; auth: string; body: string }[], pushStatus: 201,
@@ -115,9 +115,13 @@ export function fakeServices() {
     const event = url.pathname.match(/\/events\/([^/]+)$/);
     if (event) return state.events[event[1]!];
     if (state.inbox && url.pathname.endsWith("/messages")) {
+      const q = url.searchParams.get("q")!;
+      const limit = (name: string, other: number) => Number(q.match(new RegExp(`${name}:(\\d+)`))?.[1] ?? other);
+      const times = state.receivedAt;
+      const inbox = state.inbox.filter((id) => !times || (times[id]! >= limit("after", 0) && times[id]! < limit("before", Infinity)));
       const from = Number(url.searchParams.get("pageToken") ?? 0);
-      const to = from + Math.min(Number(url.searchParams.get("maxResults")), 40);
-      return { messages: state.inbox.slice(from, to).map((id) => ({ id })), ...(to < state.inbox.length ? { nextPageToken: String(to) } : {}) };
+      const to = from + Number(url.searchParams.get("maxResults"));
+      return { messages: inbox.slice(from, to).map((id) => ({ id })), ...(to < inbox.length ? { nextPageToken: String(to) } : {}) };
     }
     if (state.inbox && url.pathname.includes("/messages/")) {
       const id = url.pathname.split("/").at(-1)!;

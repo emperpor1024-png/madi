@@ -44,7 +44,7 @@ function JobRow({ job, onChange }: { job: JobView; onChange(list: JobView[]): vo
           <>
             {job.chat_id && <a href={`#/c/${job.chat_id}`}>결과 보기</a>}
             {job.enabled && <button class="plain" disabled={busy} onClick={() => act("now")}>지금 하기</button>}
-            {(job.enabled || !job.run_date || Date.parse(job.next_run_at) > Date.now()) && (
+            {(job.enabled || job.last_status !== "running") && (job.enabled || !job.run_date || Date.parse(job.next_run_at) > Date.now()) && (
               <button class="plain" disabled={busy} onClick={() => act(job.enabled ? "off" : "on")}>{job.enabled ? "끄기" : "켜기"}</button>
             )}
             <button class="plain" onClick={() => setAsking(true)}>지우기</button>

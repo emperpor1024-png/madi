@@ -21,7 +21,7 @@ afterAll(() => h.stop());
 
 beforeEach(async () => {
   await h.pool.query("truncate chats, messages, approvals, runs, jobs, alerts, ai_days, chores cascade");
-  Object.assign(h.services, { pushes: [], pushStatus: 201, inbox: null, broken: [], issues: null });
+  Object.assign(h.services, { pushes: [], pushStatus: 201, inbox: null, receivedAt: null, broken: [], issues: null });
   h.state.llmRequests = [];
   h.state.breakDb = () => false;
 });
@@ -339,7 +339,9 @@ test("두 기기가 저마다 알림 내용을 받고, 켜기 전의 알림은 �
   await h.pool.query("insert into alerts (user_id, title, body) values ($1, '옛날', 'x')", [OWNER.id]);
   await h.call("POST", "/push", { endpoint: DEVICE });
   await h.call("POST", "/push", { endpoint: second });
-  await Promise.all([take(DEVICE), take(second)]);
+  // 새로 켠 기기는 켤 때의 시험 알림만 받는다.
+  expect(await take(second)).toHaveLength(1);
+  while ((await take(DEVICE)).length);
   await add({ repeat: "daily", what: "say_text", title: "약", text: "약 드세요", at_time: "08:00" });
   await due();
   await h.tick();
@@ -351,7 +353,7 @@ test("두 기기가 저마다 알림 내용을 받고, 켜기 전의 알림은 �
 
 test("알림이 여섯 개 넘게 밀려도 순서대로 모두 오고, 띄우지 못했으면 다시 온다", async () => {
   await h.call("POST", "/push", { endpoint: DEVICE });
-  await take(DEVICE);
+  while ((await take(DEVICE)).length);
   await h.pool.query("insert into alerts (user_id, title, body) select $1, 't', n::text from generate_series(11, 17) n order by n", [OWNER.id]);
   const bodies = (list: Alert[]) => list.map((a) => a.body);
   // 가져가기만 하고 띄웠다고 알리지 않았다.
@@ -394,7 +396,7 @@ test("몇 분 뒤나 날짜 없는 한 번은 매일 되풀이되지 않는다",
 
 test("없는 번호로 띄웠다고 해도 다음 알림을 건너뛰지 않는다", async () => {
   await h.call("POST", "/push", { endpoint: DEVICE });
-  await take(DEVICE);
+  while ((await take(DEVICE)).length);
   expect((await h.call("POST", "/alerts/shown", { endpoint: DEVICE, id: 999_999_999 })).status).toBe(404);
   await h.pool.query("insert into alerts (user_id, title, body) values ($1, 't', '다음')", [OWNER.id]);
   expect((await waiting(DEVICE)).map((a) => a.body)).toEqual(["다음"]);
@@ -493,4 +495,57 @@ test("같은 1초에 서른 건이 넘게 바뀌어도 쪽 경계에서 빠지�
   }
   const numbers = (await jobMessages()).flatMap((m) => m.content.split("\n")).map((l) => Number(l.match(/#(\d+)/)![1]));
   expect(numbers.sort((a, b) => a - b)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1));
+});
+
+test("메일이 천 건을 넘어도 막히지 않고, 기간을 나눠 모두 한 번씩 알린다", async () => {
+  await add({ repeat: "interval", what: "new_mail", title: "새 메일" });
+  const now = Math.floor(Date.now() / 1000);
+  const ids = Array.from({ length: 1100 }, (_, i) => `m${String(i).padStart(5, "0")}`);
+  h.services.inbox = [...ids].reverse();
+  h.services.receivedAt = Object.fromEntries(ids.map((id, i) => [id, now - 1100 + i]));
+  await h.pool.query("update jobs set checked_until = now() - interval '30 minutes'");
+  for (let i = 0; i < 55; i++) {
+    await due();
+    await h.tick();
+  }
+  const lines = (await jobMessages()).flatMap((m) => m.content.split("\n")).map((l) => l.split("제목 ")[1]);
+  expect(lines).toHaveLength(1100);
+  expect(new Set(lines)).toEqual(new Set(ids));
+  expect((await job()).last_status).toBe("same");
+}, 30_000);
+
+test("도는 사이에 끈 작업은 실패해도 다시 켜지지 않는다", async () => {
+  await add({ repeat: "daily", what: "research_and_report", title: "아침", task: "정리", at_time: "08:00" });
+  await due();
+  h.state.llm = async () => {
+    await h.pool.query("update jobs set enabled = false");
+    return new Response("no", { status: 401 });
+  };
+  await h.tick();
+  h.state.llm = () => ({ content: "네." });
+  expect(await job()).toMatchObject({ enabled: false, last_status: "failed" });
+  await due();
+  await h.tick();
+  expect((await job()).fails).toBe(1);
+});
+
+test("할 일이 밀려 있어도 멈춘 일을 정리하고, 이어서 할 일이 다른 일을 막지 않는다", async () => {
+  await add({ repeat: "interval", what: "new_mail", title: "많은 메일" });
+  h.services.inbox = Array.from({ length: 80 }, (_, i) => `m${String(i).padStart(4, "0")}`);
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약", at_time: "08:00" });
+  await h.pool.query("insert into jobs (user_id, kind, title, detail, at_time, next_run_at, last_status, last_run_at) values ($1, 'remind', '멈춤', 'x', '08:00', now() + interval '1 day', 'running', date_trunc('second', now()) - interval '1 hour')", [OWNER.id]);
+  await h.pool.query("update jobs set next_run_at = date_trunc('second', now()) - interval '3 seconds' where kind = 'mail'");
+  await h.tick();
+  expect((await h.pool.query("select last_status from jobs where title = '멈춤'")).rows[0].last_status).toBe("failed");
+  await h.pool.query("update jobs set next_run_at = date_trunc('second', now()) - interval '1 second' where title = '약'");
+  await h.tick();
+  expect((await h.pool.query("select last_status from jobs where title = '약'")).rows[0].last_status).toBe("changed");
+});
+
+test("이미 켠 기기를 다시 켜도 못 띄운 알림이 남는다", async () => {
+  await h.call("POST", "/push", { endpoint: DEVICE });
+  while ((await take(DEVICE)).length);
+  await h.pool.query("insert into alerts (user_id, title, body) select $1, 't', n::text from generate_series(1, 3) n order by n", [OWNER.id]);
+  await h.call("POST", "/push", { endpoint: DEVICE });
+  expect((await waiting(DEVICE)).map((a) => a.body)).toEqual(["1", "2", "3", "앞으로 이렇게 알려 드립니다."]);
 });

@@ -24,7 +24,7 @@ const STUCK_MS = 15 * 60_000;
 /** 확인한 곳을 이만큼 겹쳐 다시 본다. 메일이 검색에 늦게 잡혀도 놓치지 않는다. */
 const OVERLAP_MS = 60 * 60_000;
 const MAIL_BATCH = 25;
-const MAIL_PAGES = 5;
+const MAIL_PAGES = 2;
 const ISSUE_PAGE = 30;
 const ISSUE_PAGES = 5;
 const NO_CHANGE = "변동 없음";
@@ -54,10 +54,13 @@ export async function tick(env: Env, now = Date.now()): Promise<void> {
   const server = Db.asServer(env);
   // 하루에 한 번만 하는 것은 DB가 가린다. 한 번 빠져도 다음 시간에 한다.
   if (new Date(now).getUTCMinutes() === 0) await server.call("clean_up", {}).catch((error) => console.error("clean up", error));
+  // 할 일이 밀려 있어도 멈춘 일은 바로 정리한다.
+  await closeStuck(env, server, now).catch((error) => console.error("close stuck", error));
+  // 가장 오래 기다린 것부터 한다. 이어서 할 일은 맨 뒤에 다시 서므로 다른 일을 막지 않는다.
   const [job] = await server.select<Row>("jobs", {
     enabled: "eq.true", next_run_at: `lt.${new Date(now).toISOString()}`, order: "next_run_at.asc", limit: 1,
   });
-  if (!job) return closeStuck(env, server, now);
+  if (!job) return;
 
   // 먼저 다음 시각으로 옮긴다. 겹쳐 불려도 하나만 옮긴다.
   const next = nextRun(job, now);
@@ -128,18 +131,31 @@ async function work(env: Env, server: Db, job: Row, now: number): Promise<Result
   return ask(job, db, keys, connections, new Gate(UNATTENDED, server, base), now);
 }
 
+/** 그 기간의 메일 번호를 최신순으로 모두 준다. 한 번에 읽을 만큼을 넘으면 null */
+async function mailIds(token: string, query: string, from: number, to: number | null): Promise<string[] | null> {
+  const ids: string[] = [];
+  const q = `(${query}) after:${Math.floor(from / 1000)}${to === null ? "" : ` before:${Math.ceil(to / 1000)}`}`;
+  for (let page: string | undefined = "", i = 0; page !== undefined; i++) {
+    if (i === MAIL_PAGES) return null;
+    const search: URLSearchParams = new URLSearchParams({ q, maxResults: "500", ...(page && { pageToken: page }) });
+    const list: { messages?: { id: string }[]; nextPageToken?: string } = await googleGet(token, `/gmail/v1/users/me/messages?${search}`);
+    ids.push(...(list.messages ?? []).map((m) => m.id));
+    page = list.nextPageToken;
+  }
+  return ids;
+}
+
 /** AI를 쓰지 않는다. 메일 내용이 AI 회사로 가지 않고 무료 한도도 쓰지 않는다. */
 async function newMail(job: Row, ctx: ToolContext, now: number): Promise<Result> {
   const token = await gmail(ctx);
   const from = Date.parse(job.checked_until);
-  const found: string[] = [];
-  for (let page: string | undefined = "", i = 0; page !== undefined; i++) {
-    // 끝까지 보지 못하면 가장 오래된 것부터 빠진다. 조용히 놓치느니 실패로 알린다.
-    if (i === MAIL_PAGES) throw new UserError("확인할 메일이 너무 많습니다. 조건을 좁혀 다시 만들어 주세요.");
-    const search: URLSearchParams = new URLSearchParams({ q: `(${job.detail}) after:${Math.floor(from / 1000)}`, maxResults: "500", ...(page && { pageToken: page }) });
-    const list: { messages?: { id: string }[]; nextPageToken?: string } = await googleGet(token, `/gmail/v1/users/me/messages?${search}`);
-    found.push(...(list.messages ?? []).map((m) => m.id));
-    page = list.nextPageToken;
+  // Gmail은 최신순으로만 준다. 너무 많으면 기간을 반씩 줄여 오래된 쪽부터 끝까지 읽고, 나머지는 다음 차례에 잇는다.
+  let to = now;
+  let found = await mailIds(token, job.detail, from, null);
+  while (!found) {
+    to = from + Math.floor((to - from) / 2);
+    if (to - from < 2000) throw new UserError("같은 때 온 메일이 너무 많아 확인하지 못했습니다.");
+    found = await mailIds(token, job.detail, from, to);
   }
   const seen = new Set(job.state.seen);
   // Gmail은 최신순으로 준다. 오래된 것부터 알리고 남은 것은 다음 차례에 잇는다.
@@ -153,7 +169,10 @@ async function newMail(job: Row, ctx: ToolContext, now: number): Promise<Result>
   for (const id of batch) if (!missed.has(id)) seen.add(id);
   const again = fresh.length > batch.length;
   const complete = !again && !missed.size;
-  const rest = { state: { seen: found.filter((id) => seen.has(id)) }, again, ...(complete ? { checked: now - OVERLAP_MS } : {}) };
+  const rest = {
+    state: { seen: found.filter((id) => seen.has(id)) }, again: again || (complete && to < now),
+    ...(complete ? { checked: to < now ? to : now - OVERLAP_MS } : {}),
+  };
   if (!mails.length) return { text: null, ...rest };
   const name = (sender: string) => sender.replace(/\s*<[^>]*>/, "").replace(/"/g, "").trim() || sender || "보낸 사람 없음";
   return {
