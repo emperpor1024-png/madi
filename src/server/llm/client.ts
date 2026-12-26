@@ -48,7 +48,7 @@ interface Rules {
 /**
  * 첫 번째 AI가 응답하지 않거나 한도에 걸리면 다음 AI로 넘어가고, 그 차례가 끝날 때까지 거기에 머문다.
  * 다음 AI가 없거나 넘기지 않기로 했으면 잠깐의 장애일 때만 같은 AI로 한 번 더 해 본다.
- * 분당 한도라면 AI가 알려 준 시간만큼 기다렸다가 이어 간다.
+ * 분당 한도라면 넘어가기 전에 AI가 알려 준 시간만큼 기다려 본다. 넘어간 AI는 메일, 일정, GitHub을 읽지 못하기 때문이다.
  */
 export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
   let index = 0;
@@ -65,24 +65,30 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
         const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools);
         if ("reply" in result) return result.reply;
         console.error("llm", target.model, result.status, result.detail);
-        if (result.movable && index < targets.length - 1 && (await rules.maySwitch())) {
-          stay = false;
-          index++;
-          foreign = true;
-        } else if (result.transient && stay && !retried) {
-          retried = true;
-        } else if (result.waitMs && result.waitMs <= MAX_WAIT_MS && waited + result.waitMs <= MAX_WAITS_MS) {
+        if (result.waitMs && result.waitMs <= MAX_WAIT_MS && waited + result.waitMs <= MAX_WAITS_MS) {
           waited += result.waitMs;
           rules.onWait();
           // 기다리는 동안 처리 권한이 끝나지 않게 먼저 늘린다.
           await rules.beforeRequest();
           await new Promise((done) => setTimeout(done, result.waitMs));
+        } else if (result.movable && index < targets.length - 1 && (await rules.maySwitch())) {
+          stay = false;
+          index++;
+          foreign = true;
+        } else if (result.transient && stay && !retried) {
+          retried = true;
         } else {
           throw explain(result.status);
         }
       }
     },
   };
+}
+
+interface Usage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
 }
 
 type Outcome =
@@ -114,7 +120,10 @@ async function request(target: LlmTarget, messages: LlmMessage[], tools: ToolSpe
       ...(seconds > 0 ? { waitMs: seconds * 1000 + 500 } : {}),
     };
   }
-  const message = (JSON.parse(text) as { choices?: { message?: Record<string, unknown> }[] }).choices?.[0]?.message;
+  const { choices, usage } = JSON.parse(text) as { choices?: { message?: Record<string, unknown> }[]; usage?: Usage };
+  // 무료 한도를 얼마나 쓰는지, 캐시가 맞는지 보려고 수만 남긴다.
+  if (usage) console.log("llm usage", target.model, usage.prompt_tokens, "cached", usage.prompt_tokens_details?.cached_tokens ?? 0, "out", usage.completion_tokens);
+  const message = choices?.[0]?.message;
   if (!message) return { status: 502, detail: "empty", transient: true, movable: true };
   return { reply: keepReplayable(message) };
 }

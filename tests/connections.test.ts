@@ -431,3 +431,18 @@ test("실행 기록의 사본을 지우지 못하면 답도 저장되지 않아,
   expect(await count("notes")).toBe(1);
   expect(JSON.stringify((await h.pool.query("select * from runs")).rows)).not.toContain("30만원");
 });
+
+test("분당 한도가 곧 풀리면 다른 AI로 넘어가지 않아, 연결한 서비스를 그대로 쓸 수 있다", async () => {
+  await h.call("PUT", "/connections/github", { token: "github_pat_good" });
+  await h.call("PUT", "/providers/gemini/key", { key: LLM_KEY });
+  const steps = [
+    new Response("TPM", { status: 429, headers: { "retry-after": "0.01" } }),
+    { calls: [["github_list", { repo: "me/app", kind: "commits" }]] as [string, object][] }, { content: "- abcdef1 고침" },
+  ];
+  h.state.llmRequests = [];
+  h.state.llm = () => steps.shift()!;
+  const { message } = (await h.say("최근 커밋")).at(-1);
+  expect(message.content).toBe("- abcdef1 고침");
+  expect(message.meta.answeredBy).toBeUndefined();
+  expect(new Set(h.state.llmRequests.map((r) => r.model)).size).toBe(1);
+});
