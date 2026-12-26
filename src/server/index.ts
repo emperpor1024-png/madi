@@ -88,6 +88,7 @@ app.post("/login/passkey/start", async (c) => {
 });
 
 app.post("/login/passkey", async (c) => {
+  await limitLogin(c);
   await loginWithPasskey(c, await body(c, PasskeyAnswer));
   return c.json({ ok: true });
 });

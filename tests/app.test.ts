@@ -486,6 +486,9 @@ test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고,
     expect((await h.call("POST", "/passkeys", answer("thief"))).status).toBe(401);
     expect((await h.call("POST", "/login/passkey", answer("thief"))).status).toBe(400);
     expect((await h.call("POST", "/login/passkey", answer("iphone", OWNER.id))).status).toBe(400);
+    h.state.loginBlocked = true;
+    expect((await h.call("POST", "/login/passkey", answer("iphone"))).status).toBe(429);
+    h.state.loginBlocked = false;
     expect(h.cookies.size).toBe(0);
     const entered = await h.call("POST", "/login/passkey", answer("iphone"));
     expect(entered.text).toBe('{"ok":true}');
