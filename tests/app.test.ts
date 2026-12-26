@@ -593,9 +593,20 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -0.3 }, { text: " 뉴스", no_speech_prob: 0.1, avg_logprob: -0.3 }];
   expect((await hear("call")).text).toContain('{"t":"heard","text":"뉴스","called":true}');
 
+  // 대답하는 중에는 어디에 섞여 들려도 불렀는지만 알려 주고, 들은 말로 일을 시키지 않는다.
+  h.state.llmRequests = [];
+  for (const [speech, called] of [["내일은 맑고 자비스 바람이", true], ["자비스, 메일 보내 줘", true], ["내일은 맑습니다.", false]] as const) {
+    h.state.speech = speech;
+    h.state.segments = [{ text: speech, no_speech_prob: 0.1, avg_logprob: -0.3 }];
+    expect(JSON.parse((await hear("break")).text), speech).toEqual({ called });
+  }
+  h.state.segments = [{ text: "자비스", no_speech_prob: 0.9, avg_logprob: -0.3 }];
+  expect(JSON.parse((await hear("break")).text)).toEqual({ called: false });
+  expect(h.state.llmRequests).toEqual([]);
+
   h.state.voiceBlocked = true;
   h.state.heard = null;
-  for (const path of ["/voice/call", "/voice/awake"]) {
+  for (const path of ["/voice/call", "/voice/awake", "/voice/break"]) {
     expect((await h.call("POST", path, new Blob([new Uint8Array(10)]), { "content-type": "audio/mp4" })).status, path).toBe(429);
   }
   expect(h.state.heard).toBeNull();

@@ -104,6 +104,9 @@ export const api = {
     await follow(events(response), onEvent);
   },
 
+  /** 대답을 읽는 중에 불렀는지 */
+  calls: async (audio: Blob): Promise<boolean> => (await (await request("POST", "/voice/break", audio)).json()).called,
+
   /** 들은 말. 시킨 말이면 서버가 이미 답하기 시작했으므로 answer로 나머지를 받는다. */
   async hear(audio: Blob, awake: boolean, chatId?: string): Promise<{ text: string; called: boolean; answer?: Answering }> {
     const query = new URLSearchParams({ requestId: crypto.randomUUID(), ...(chatId ? { chatId } : {}) });

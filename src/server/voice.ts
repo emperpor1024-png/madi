@@ -20,6 +20,9 @@ const NOISE = /^(시청해 ?주셔서 감사합니다|구독과 좋아요.*|.*�
 /** 말끝에 불렀을 때, 그 앞이 시키거나 묻는 말인지 */
 const ASKS = /(?:줘|줘요|주세요|줄래|줄래요|봐|봐요|해|하자|까|까요|어때|어때요|뭐야|뭐지|언제야|있어|있니|니|\?)[\s.,!?~]*$/;
 
+/** 대답하는 중에 불렀는지. 스피커에서 나온 대답과 섞여 들려서 어디에 나왔는지는 보지 않는다. */
+export const calls = (heard: string): boolean => heard.search(CALL) >= 0;
+
 /** 부른 말을 떼어 낸다. 부르지 않았으면 들은 말을 돌려주지 않는다. */
 export function answerCall(heard: string, awake: boolean): { text: string; called: boolean } {
   // 다른 말에 이어 불러도 알아듣는다. 문장 가운데 나온 것은 부른 것이 아니라 그 이야기를 하는 것이다.
@@ -40,13 +43,13 @@ interface Heard {
 }
 
 /** 말소리가 아닌 듯한 데다 자신 없이 적은 토막은 버린다. 짧게 부른 말은 확신이 낮게 나오기도 해 둘 다일 때만 버린다. 잡음을 "자비스"로 적는 일을 막는다. */
-function certain({ text, segments }: Heard): string {
-  const kept = segments?.filter((s) => (s.no_speech_prob ?? 0) < 0.6 || (s.avg_logprob ?? 0) > -0.7).map((s) => s.text).join("");
+function certain({ text, segments }: Heard, strict: boolean): string {
+  const kept = segments?.filter((s) => (s.no_speech_prob ?? 0) < 0.6 || (!strict && (s.avg_logprob ?? 0) > -0.7)).map((s) => s.text).join("");
   return (kept ?? text ?? "").trim();
 }
 
-/** 녹음을 글로 바꾼다. 실패해도 다른 업체로 넘기지 않는다. 녹음은 어디에도 남기지 않는다. */
-export async function transcribe(keys: KeyStore, request: Request): Promise<string> {
+/** 녹음을 글로 바꾼다. strict면 말소리가 아닌 듯한 것은 모두 버린다. 실패해도 다른 업체로 넘기지 않는다. 녹음은 어디에도 남기지 않는다. */
+export async function transcribe(keys: KeyStore, request: Request, strict = false): Promise<string> {
   const type = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ending = TYPES[type];
   if (!ending) throw new UserError("이 브라우저의 녹음은 글로 바꿀 수 없습니다.");
@@ -69,7 +72,7 @@ export async function transcribe(keys: KeyStore, request: Request): Promise<stri
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
     if (response?.ok) {
-      const text = certain((await response.json()) as Heard);
+      const text = certain((await response.json()) as Heard, strict);
       return text.slice(0, 8000);
     }
     console.warn("voice", id, response?.status);

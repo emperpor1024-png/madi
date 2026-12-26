@@ -28,7 +28,7 @@ export const handsFree = {
 type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting";
 const WORDS: Record<Phase, string> = {
   opening: "마이크를 켜는 중", standby: "\"자비스\"라고 불러 주세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
-  thinking: "생각하는 중", speaking: "대답하는 중", blocked: "화면을 한 번 눌러 주세요",
+  thinking: "생각하는 중", speaking: "대답하는 중. \"자비스\"라고 하면 멈춥니다", blocked: "화면을 한 번 눌러 주세요",
   resting: "연결이 고르지 않아 잠시 뒤 다시 듣습니다",
 };
 
@@ -50,6 +50,9 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 말하는 화면을 닫으면 올라간다. 닫기 전에 시작한 일이 화면을 다시 펼치지 않게 한다. */
   const round = useRef(0);
   const gone = useRef(false);
+  /** 소리 내어 말할 때마다 올라간다. 새로 말하기 시작했으면 앞의 말은 끝난 뒤의 일을 하지 않는다. */
+  const turn = useRef(0);
+  const breakable = useRef(false);
   const now = useRef({ chat, onSay });
   now.current = { chat, onSay };
   /** 마이크나 키처럼 직접 풀어야 하는 문제 */
@@ -62,18 +65,34 @@ export function HandsFree({ working, last, chat, onSay }: {
     awakeUntil.current = awake ? Date.now() + FOLLOW_MS : 0;
     setPhase(awake ? "awake" : "standby");
     setTalking(awake);
-    ear.current?.open(true, awake);
+    ear.current?.open(true, awake ? "talk" : "call");
   };
-  /** 말하는 동안은 듣지 않는다. 제 목소리를 듣고 답하게 된다. */
-  const say = async (text: string, more = true) => {
+  /** 말하는 동안 들은 것은 부르는지만 본다. 제 목소리를 듣고 답하지 않게 한다. */
+  const say = async (text: string, more = true, canBreak = false) => {
     const mine = round.current;
-    ear.current?.open(false);
+    const my = ++turn.current;
+    // 대답에 제 이름이 나오면 그 소리에 스스로 멈추게 되므로 듣지 않는다.
+    breakable.current = canBreak && !/자비스|jarvis/i.test(text);
+    ear.current?.open(breakable.current, "breakIn");
     setPhase("speaking");
     await speak(text);
+    if (my !== turn.current) return;
+    breakable.current = false;
     if (mine === round.current) wait(more);
+  };
+  /** 대답하는 중에 부르면 하던 말을 멈추고 다시 듣는다. */
+  const breakIn = async (audio: Blob) => {
+    const my = turn.current;
+    const called = await api.calls(audio).catch(() => false);
+    if (!called || gone.current || !breakable.current || my !== turn.current) return;
+    setAsked("");
+    setAnswer("");
+    setTalking(true);
+    await say("말씀하십시오.");
   };
   const leave = () => {
     round.current++;
+    breakable.current = false;
     waiting.current = false;
     hush();
     wait(false);
@@ -81,6 +100,7 @@ export function HandsFree({ working, last, chat, onSay }: {
 
   const stop = (why: string) => {
     round.current++;
+    breakable.current = false;
     waiting.current = false;
     ear.current?.close();
     ear.current = null;
@@ -100,7 +120,7 @@ export function HandsFree({ working, last, chat, onSay }: {
         const opened = await openEar({
           onLevel: (level) => meter.current?.style.setProperty("--level", String(Math.min(1, level * 8))),
           onSpeech: () => { if (awakeUntil.current) awakeUntil.current = Date.now() + SPEAKING_MS; },
-          onHeard: (audio) => void hear(audio),
+          onHeard: (audio) => void (breakable.current ? breakIn(audio) : hear(audio)),
           // 전화가 오거나 이어폰을 뺀 것이다. 스스로 다시 연다.
           onEnd: () => { if (!dead) { stop("마이크가 끊겨 다시 여는 중입니다."); setTimeout(() => { if (!dead) setTries((n) => n + 1); }, REOPEN_MS); } },
         });
@@ -179,8 +199,8 @@ export function HandsFree({ working, last, chat, onSay }: {
     const text = last.meta.error ?? last.content;
     setAnswer(text);
     // 승인은 말로 받지 않는다. 화면을 접어 카드를 보여 준다.
-    if (last.meta.approvals?.length) void say(`${spoken(text)} 화면의 카드를 확인해 주세요.`, false);
-    else void say(spoken(text));
+    if (last.meta.approvals?.length) void say(`${spoken(text)} 화면의 카드를 확인해 주세요.`, false, true);
+    else void say(spoken(text), true, true);
   }, [working, last?.id]);
 
   useEffect(() => { if (talking) panel.current?.focus(); }, [talking]);

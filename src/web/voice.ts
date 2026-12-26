@@ -36,10 +36,14 @@ const MAX_SPEECH_MS = 20_000;
 const MAX_TALK_MS = 60_000;
 /** 텔레비전처럼 계속 말소리가 나도 무료 한도(1분 20번)를 넘지 않게 한다. */
 const MAX_PER_MINUTE = 15;
+/** 대답하는 중에는 제 목소리가 새어 들어와 조용해지지 않기도 하니, 이만큼마다 끊어서 확인한다. */
+const BREAK_IN_MS = 2_500;
+/** 대답을 끊으려는 말을 듣느라 다음에 시킬 몫까지 쓰지 않게 남겨 둔다. */
+const KEPT_FOR_TALK = 5;
 
 export interface Ear {
-  /** patient면 말이 끝났다고 보기까지 조금 더 기다린다. */
-  open(on: boolean, patient?: boolean): void;
+  /** talk면 말이 끝났다고 보기까지 조금 더 기다린다. breakIn이면 대답하는 중에 부르는지만 듣는다. */
+  open(on: boolean, listenFor?: "call" | "talk" | "breakIn"): void;
   close(): void;
   running(): boolean;
   resume(): void;
@@ -52,7 +56,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   const { context, level: measure } = meterOf(stream);
   let open = false;
   let closed = false;
-  let talking = false;
+  let mode: "call" | "talk" | "breakIn" = "call";
   let quiet = 0.02;
   let sent: number[] = [];
   let recorder: MediaRecorder | null = null;
@@ -90,9 +94,11 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
       last = now;
       if (now - first > MIN_SPEECH_MS) on.onSpeech();
     }
-    if (first && now - last > (talking ? TALK_PAUSE_MS : SHORT_PAUSE_MS)) {
+    const talking = mode === "talk";
+    const enough = mode === "breakIn" && first > 0 && now - first > BREAK_IN_MS;
+    if (enough || (first && now - last > (talking ? TALK_PAUSE_MS : SHORT_PAUSE_MS))) {
       sent = sent.filter((t) => t > now - 60_000);
-      const use = last - first >= MIN_SPEECH_MS && sent.length < MAX_PER_MINUTE;
+      const use = last - first >= MIN_SPEECH_MS && sent.length < MAX_PER_MINUTE - (mode === "breakIn" ? KEPT_FOR_TALK : 0);
       if (use) sent.push(now);
       cut(use);
       begin();
@@ -112,8 +118,11 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   };
   stream.getTracks().forEach((t) => { t.onended = () => { close(); on.onEnd(); }; });
   return {
-    open(value, patient = false) {
-      talking = patient;
+    open(value, listenFor = "call") {
+      // 대답하는 중에 녹음하던 것에는 제 목소리가 섞여 있어, 듣는 까닭이 바뀌면 버리고 새로 시작한다.
+      const restart = open && value && (mode === "breakIn") !== (listenFor === "breakIn");
+      mode = listenFor;
+      if (restart && !closed) { cut(false); begin(); }
       if (open === value || closed) return;
       open = value;
       stream.getTracks().forEach((t) => { t.enabled = value; });

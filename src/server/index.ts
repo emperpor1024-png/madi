@@ -22,7 +22,7 @@ import { TOOLS } from "./tools";
 import { checkRoom, LABELS, mailText } from "./tools/jobs";
 import { addTodos, openTodos } from "./tools/todos";
 import { isDone } from "../shared/voice";
-import { answerCall, transcribe } from "./voice";
+import { answerCall, calls, transcribe } from "./voice";
 
 const app = new Hono<App>().basePath("/api");
 
@@ -210,6 +210,9 @@ app.use("/voice/*", async (c, next) => {
   if (!success) throw new UserError("음성을 너무 많이 썼습니다. 잠시 후 다시 해 주세요.", 429);
   await next();
 });
+
+// 대답을 읽는 중에 불렀는지만 알려 준다. 제 목소리가 섞여 들리므로 들은 말로는 아무 일도 하지 않는다.
+app.post("/voice/break", async (c) => c.json({ called: calls(await transcribe(services(c).keys, c.req.raw, true)) }));
 
 // 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.
 // 시킨 말이면 화면에 돌려보냈다가 다시 받지 않고 바로 답하기 시작한다.
