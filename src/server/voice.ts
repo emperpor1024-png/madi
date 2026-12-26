@@ -14,11 +14,19 @@ const CALL = /(?:(?:헤이|하이|저기|야)[\s,]*)?(?:[자쟈차저짜][비피
 /** 받아쓰기가 잡음을 듣고 지어내는 말. 시킨 것으로 보지 않는다. */
 const NOISE = /^(시청해 ?주셔서 감사합니다|구독과 좋아요.*|.*뉴스 .{2,4}입니다|감사합니다)[.!\s]*$/;
 
+/** 말끝에 불렀을 때, 그 앞이 시키거나 묻는 말인지 */
+const ASKS = /(?:줘|줘요|주세요|줄래|줄래요|봐|봐요|해|하자|까|까요|어때|어때요|뭐야|뭐지|언제야|있어|있니|니|\?)[\s.,!?~]*$/;
+
 /** 부른 말을 떼어 낸다. 부르지 않았으면 들은 말을 돌려주지 않는다. */
 export function answerCall(heard: string, awake: boolean): { text: string; called: boolean } {
   // 다른 말에 이어 불러도 알아듣는다. 문장 가운데 나온 것은 부른 것이 아니라 그 이야기를 하는 것이다.
   const call = [...heard.matchAll(CALL)].findLast(({ 0: name, index }) =>
     !/[^\s"']/.test(heard.slice(0, index)) || /[.,!?~…]\s*$/.test(heard.slice(0, index)) || (/\s$/.test(heard.slice(0, index)) && index + name.length === heard.length));
+  if (call && call.index + call[0].length === heard.length) {
+    // "내일 일정 알려 줘, 자비스"처럼 말끝에 부르면 바로 앞 문장을 시킨 것이다. 혼잣말 뒤에 부른 것이면 부르기만 한 것이다.
+    const before = heard.slice(0, call.index).trim().split(/(?<=[.!?…])\s+/).at(-1)!;
+    return { text: ASKS.test(before) ? before.replace(/[\s,]+$/, "") : "", called: true };
+  }
   return { text: call ? heard.slice(call.index + call[0].length).trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
 }
 

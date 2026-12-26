@@ -151,7 +151,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       setAsked(text);
       setAnswer("");
       setTalking(true);
-      if (!answer) return void (await say("네"));
+      if (!answer) return void (await say("말씀하십시오."));
       setPhase("thinking");
       waiting.current = true;
       if (!(await now.current.onSay(text, answer)) && !gone.current && mine === round.current) {

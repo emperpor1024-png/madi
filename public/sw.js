@@ -11,7 +11,9 @@ self.addEventListener("fetch", (event) => {
   else if (url.pathname.startsWith("/assets/")) event.respondWith(asset(event.request));
 });
 
-// 저장된 화면을 먼저 보여 주고 새 버전은 뒤에서 받아 다음에 연다.
+// 새 화면을 잠깐 기다리고, 늦거나 끊기면 저장된 화면을 보여 준다. 새 버전은 뒤에서 마저 받는다.
+const WAIT_MS = 800;
+
 async function shell(event) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match("/");
@@ -30,7 +32,7 @@ async function shell(event) {
   });
   if (!saved) return fresh;
   event.waitUntil(fresh.catch(() => undefined));
-  return saved;
+  return Promise.race([fresh.catch(() => saved), new Promise((done) => setTimeout(done, WAIT_MS, saved))]);
 }
 
 async function asset(request) {

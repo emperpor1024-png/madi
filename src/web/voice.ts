@@ -170,7 +170,7 @@ export function speak(text: string): Promise<void> {
     if (voice) words.voice = voice;
     // 차분한 집사처럼 낮은 소리로 서두르지 않고 읽는다.
     words.pitch = voice && MALE.test(voice.name) ? 0.8 : 0.65;
-    words.rate = 1.05;
+    words.rate = 1;
     let blocked = setTimeout(end, 3_000);
     function end() { clearTimeout(blocked); resolve(); }
     words.onstart = () => { clearTimeout(blocked); blocked = setTimeout(end, 90_000); };

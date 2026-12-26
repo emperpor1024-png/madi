@@ -564,7 +564,10 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
     ["밥 먹었어? 자비스, 불러 줘", "불러 줘"], ["아 맞다 자비스", ""]] as const) {
     expect(answerCall(heard, false), heard).toEqual({ text, called: true });
   }
-  for (const heard of ["어제 자비스 영화 봤어", "자비스러운 마음", "시청해 주셔서 감사합니다", ""]) {
+  for (const [heard, text] of [["내일 일정 알려 줘, 자비스", "내일 일정 알려 줘"], ["내일 일정 알려 줘. 자비스", "내일 일정 알려 줘."], ["배고프다. 오늘 뭐 있어? 자비스!", "오늘 뭐 있어?"], ["그래서 그랬구나, 자비스", ""]] as const) {
+    expect(answerCall(heard, false), heard).toEqual({ text, called: true });
+  }
+  for (const heard of ["어제 자비스 영화 봤어", "어제 자비스 영화를 봤어", "자비스러운 마음", "시청해 주셔서 감사합니다", ""]) {
     expect(answerCall(heard, false), heard).toEqual({ text: "", called: false });
   }
   expect(answerCall("내일은?", true)).toEqual({ text: "내일은?", called: false });
