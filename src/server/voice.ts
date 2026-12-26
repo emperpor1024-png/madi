@@ -11,10 +11,13 @@ const TYPES: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm"
 /** 받아쓰기가 "자비스"를 적는 여러 모습. 말의 맨 앞에 있을 때만 부른 것으로 본다. */
 const CALL = /^[\s"'.,!?~]*(?:(?:헤이|하이|저기|야)[\s,]*)?(?:[자쟈차저][비피][스쓰수즈시]|jarvis)(?:야|아|님|씨)?(?![가-힣])[\s"'.,!?~]*/i;
 
+/** 받아쓰기가 잡음을 듣고 지어내는 말. 시킨 것으로 보지 않는다. */
+const NOISE = /^(시청해 ?주셔서 감사합니다|구독과 좋아요.*|.*뉴스 .{2,4}입니다|감사합니다)[.!\s]*$/;
+
 /** 부른 말을 떼어 낸다. 부르지 않았으면 들은 말을 돌려주지 않는다. */
 export function answerCall(heard: string, awake: boolean): { text: string; called: boolean } {
   const call = heard.match(CALL);
-  return { text: call ? heard.slice(call[0].length).trim() : awake ? heard : "", called: !!call };
+  return { text: call ? heard.slice(call[0].length).trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
 }
 
 /** 녹음을 글로 바꾼다. 녹음은 어디에도 남기지 않는다. */

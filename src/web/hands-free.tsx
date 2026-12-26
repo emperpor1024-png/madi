@@ -1,27 +1,33 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Message } from "../shared/types";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
 import { canRecord, openEar, type Ear, prime, speak, spoken } from "./voice";
 
 const KEY = "madi-hands-free";
+/** 잠깐 못 듣게 되면 이만큼 쉬고 다시 듣는다. */
+const REST_MS = 10_000;
+/** 이렇게만 말하면 말하는 화면을 닫는다. */
+const DONE = /^(그만|됐어|닫아|닫아 ?줘|고마워|끝)(요)?[.!]?$/;
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
 const FOLLOW_MS = 8_000;
 /** 말하는 도중에 듣기를 그만두지 않는다. 넘기지 못한 소리가 나도 이 뒤에는 다시 불러야 한다. */
 const SPEAKING_MS = 3_000;
 
 export const handsFree = {
-  saved: () => canRecord && localStorage.getItem(KEY) === "1",
+  saved: () => canRecord && localStorage.getItem(KEY) !== "off",
   save(on: boolean) {
-    if (on) localStorage.setItem(KEY, "1");
-    else localStorage.removeItem(KEY);
+    if (on) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, "off");
   },
 };
 
-type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked";
+type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting";
 const WORDS: Record<Phase, string> = {
   opening: "마이크를 켜는 중", standby: "\"자비스\"라고 불러 주세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
   thinking: "생각하는 중", speaking: "대답하는 중", blocked: "화면을 한 번 눌러 주세요",
+  resting: "연결이 고르지 않아 잠시 뒤 다시 듣습니다",
 };
 
 /** 화면이 열려 있는 동안 "자비스"를 기다리고, 들은 일을 시키고, 답을 소리로 읽는다. */
@@ -29,11 +35,18 @@ export function HandsFree({ working, last, onSay, onOff }: {
   working: boolean; last?: Message; onSay(text: string): Promise<boolean>; onOff(problem?: string): void;
 }) {
   const [phase, setPhase] = useState<Phase>("opening");
+  /** 부르면 말하는 화면을 펼친다. */
+  const [talking, setTalking] = useState(false);
+  const [asked, setAsked] = useState("");
+  const [answer, setAnswer] = useState("");
   const ear = useRef<Ear | null>(null);
   const meter = useRef<HTMLSpanElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   /** 이때까지는 부르지 않아도 듣는다. */
   const awakeUntil = useRef(0);
-  const asked = useRef(false);
+  const waiting = useRef(false);
+  /** 말하는 화면을 닫으면 올라간다. 닫기 전에 시작한 일이 화면을 다시 펼치지 않게 한다. */
+  const round = useRef(0);
   const gone = useRef(false);
   const now = useRef({ onSay, onOff });
   now.current = { onSay, onOff };
@@ -42,14 +55,22 @@ export function HandsFree({ working, last, onSay, onOff }: {
     if (gone.current) return;
     awakeUntil.current = awake ? Date.now() + FOLLOW_MS : 0;
     setPhase(awake ? "awake" : "standby");
-    ear.current?.open(true);
+    setTalking(awake);
+    ear.current?.open(true, awake);
   };
   /** 말하는 동안은 듣지 않는다. 제 목소리를 듣고 답하게 된다. */
-  const say = async (text: string) => {
+  const say = async (text: string, more = true) => {
+    const mine = round.current;
     ear.current?.open(false);
     setPhase("speaking");
     await speak(text);
-    wait(true);
+    if (mine === round.current) wait(more);
+  };
+  const leave = () => {
+    round.current++;
+    waiting.current = false;
+    window.speechSynthesis?.cancel();
+    wait(false);
   };
 
   useEffect(() => {
@@ -95,37 +116,67 @@ export function HandsFree({ working, last, onSay, onOff }: {
 
   async function hear(audio: Blob) {
     const awake = awakeUntil.current > 0;
+    const mine = round.current;
     ear.current?.open(false);
     if (awake) setPhase("writing");
     try {
       const { text, called } = await api.hear(audio, awake);
-      if (gone.current) return;
-      if (text) {
-        setPhase("thinking");
-        awakeUntil.current = 0;
-        asked.current = true;
-        if (!(await now.current.onSay(text)) && !gone.current) {
-          asked.current = false;
-          await say("보내지 못했습니다. 다시 말씀해 주세요.");
-        }
-      } else if (called) await say("네");
-      else wait(false);
+      if (gone.current || mine !== round.current) return;
+      if (DONE.test(text)) return leave();
+      if (!text && !called) return wait(false);
+      setAsked(text);
+      setAnswer("");
+      setTalking(true);
+      if (!text) return void (await say("네"));
+      setPhase("thinking");
+      awakeUntil.current = 0;
+      waiting.current = true;
+      if (!(await now.current.onSay(text)) && !gone.current && mine === round.current) {
+        waiting.current = false;
+        await say("보내지 못했습니다. 다시 말씀해 주세요.");
+      }
     } catch (e) {
-      if (!gone.current) now.current.onOff(messageOf(e));
+      if (gone.current || mine !== round.current) return;
+      // 잠깐 끊기거나 1분 한도에 걸린 것이면 계속 듣는다. 키가 없는 것처럼 다시 해도 안 되는 일이면 끈다.
+      if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500 && e.status !== 429)) return now.current.onOff(messageOf(e));
+      setPhase("resting");
+      setTalking(false);
+      setTimeout(() => { if (mine === round.current) wait(false); }, REST_MS);
     }
   }
 
   useEffect(() => {
-    if (!asked.current || working || last?.role !== "assistant") return;
-    asked.current = false;
-    void say(spoken(last.meta.error ?? last.content));
+    if (!waiting.current || working || last?.role !== "assistant") return;
+    waiting.current = false;
+    const text = last.meta.error ?? last.content;
+    setAnswer(text);
+    // 승인은 말로 받지 않는다. 화면을 접어 카드를 보여 준다.
+    if (last.meta.approvals?.length) void say(`${spoken(text)} 화면의 카드를 확인해 주세요.`, false);
+    else void say(spoken(text));
   }, [working, last?.id]);
 
+  useEffect(() => { if (talking) panel.current?.focus(); }, [talking]);
+
+  if (talking) {
+    return (
+      <div class="talk" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="말로 시키기" onKeyDown={(e) => { if (e.key === "Escape") leave(); }}>
+        <div class="said">
+          {asked && <p class="asked">{asked}</p>}
+          {answer && <Markdown text={answer} />}
+        </div>
+        <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
+        <p role="status">{WORDS[phase]}</p>
+        <div class="row">
+          {phase === "speaking" && <button class="plain" onClick={() => speechSynthesis.cancel()}>그만 읽기</button>}
+          <button class="plain" onClick={leave}>닫기</button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div class="hands-free" role="status">
       <span class="meter" ref={meter} aria-hidden="true" />
       <p>{WORDS[phase]}</p>
-      {phase === "speaking" && <button class="plain" onClick={() => speechSynthesis.cancel()}>그만 읽기</button>}
       <button class="plain" onClick={() => onOff()}>끄기</button>
     </div>
   );
@@ -140,7 +191,7 @@ export function HandsFreeSetting() {
         <span class={on ? "on" : ""}>{on ? "켜짐" : "꺼짐"}</span>
         {canRecord && <button class="plain" onClick={() => { handsFree.save(!on); setOn(!on); }}>{on ? "끄기" : "켜기"}</button>}
       </div>
-      <p class="hint">켜면 대화 화면이 열려 있는 동안 듣고, 부르면 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
+      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
     </section>
   );
 }

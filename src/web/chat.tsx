@@ -75,7 +75,12 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
 
   // 화면이 가려지면 마이크를 놓는다.
   useEffect(() => {
-    const change = () => setVisible(document.visibilityState === "visible");
+    const change = () => {
+      const seen = document.visibilityState === "visible";
+      setVisible(seen);
+      // 전화가 와서 마이크가 끊겼어도 돌아오면 다시 듣는다.
+      if (seen && handsFree.saved()) setHands(true);
+    };
     document.addEventListener("visibilitychange", change);
     return () => document.removeEventListener("visibilitychange", change);
   }, []);
