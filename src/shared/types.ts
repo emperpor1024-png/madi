@@ -149,6 +149,7 @@ export interface Settings {
 
 /** 채팅 응답은 한 줄에 하나씩 오는 JSON 이벤트다. */
 export type ChatEvent =
+  | { t: "heard"; text: string; called: boolean }
   | { t: "chat"; id: string }
   | { t: "tool"; label: string }
   | { t: "approval"; approval: Approval }

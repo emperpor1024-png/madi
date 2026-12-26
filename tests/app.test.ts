@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Gate } from "../src/server/engine/gate";
 import { defineTool } from "../src/server/engine/tool";
 import { decrypt, encrypt } from "../src/server/lib/crypto";
+import { withoutTag } from "../src/server/engine/prompt";
 import { answerCall } from "../src/server/voice";
 import { Db } from "../src/server/lib/db";
 import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
@@ -543,10 +544,9 @@ test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고,
 test("녹음을 글로 바꾸고, 소리가 아니거나 너무 크거나 키가 없으면 보내지 않는다", async () => {
   const say = (audio: Blob, type = "audio/mp4") => h.call("POST", "/voice/awake", audio, { "content-type": type });
   const sound = new Blob([new Uint8Array(1000)]);
-  expect((await say(sound)).text).toBe('{"text":"내일 날씨 알려 줘","called":false}');
+  expect((await say(sound)).text).toContain('{"t":"heard","text":"내일 날씨 알려 줘","called":false}');
   const file = h.state.heard!.get("file") as File;
   expect([file.name, file.size, h.state.heard!.get("language")]).toEqual(["voice.m4a", 1000, "ko"]);
-  expect(await count("runs") + await count("messages")).toBe(0);
 
   h.state.heard = null;
   expect((await say(sound, "text/html")).status).toBe(400);
@@ -586,7 +586,7 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -1.4 }];
   expect((await hear("call")).text).toBe('{"text":"","called":true}');
   h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -0.3 }, { text: " 뉴스", no_speech_prob: 0.1, avg_logprob: -0.3 }];
-  expect((await hear("call")).text).toBe('{"text":"뉴스","called":true}');
+  expect((await hear("call")).text).toContain('{"t":"heard","text":"뉴스","called":true}');
 
   h.state.voiceBlocked = true;
   h.state.heard = null;
@@ -595,16 +595,42 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   }
   expect(h.state.heard).toBeNull();
   h.state.voiceBlocked = false;
+  h.state.segments = undefined;
   h.cookies.clear();
   expect((await hear("call")).status).toBe(401);
 });
 
-test("말로 물으면 덜 생각하고 짧게 답하게 하고, 글로 물으면 그대로 둔다", async () => {
+test("말로 시키면 글로 바꾼 그 요청에서 바로 답하고, 덜 생각하고 짧게 답하게 한다", async () => {
   const last = () => h.state.llmRequests.at(-1)! as unknown as { reasoning_effort?: string; messages: { content: string }[] };
-  await h.call("POST", "/chat", { text: "내일 뭐 있어?", requestId: crypto.randomUUID(), spoken: true });
+  const say = async (speech: string, query: object) => {
+    h.state.speech = speech;
+    const { text } = await h.call("POST", `/voice/call?${new URLSearchParams(query as Record<string, string>)}`, new Blob([new Uint8Array(10)]), { "content-type": "audio/mp4" });
+    return text.trim().split("\n").map((line) => JSON.parse(line));
+  };
+  h.state.llm = () => ({ content: "맑습니다. [2026-12-27 03:10][voice]" });
+  const requestId = crypto.randomUUID();
+  const events = await say("자비스 내일 날씨 어때?", { requestId });
+  expect(events.map((e) => e.t)).toEqual(["heard", "chat", "message"]);
+  // 앱이 붙인 꼬리표를 흉내 낸 것은 답에 남기지 않는다.
+  expect(events[2].message.content).toBe("맑습니다.");
   expect(last().reasoning_effort).toBe("low");
   expect(last().messages.at(-1)!.content).toContain("소리로 읽어 준다");
+
+  // 하던 대화에 이어지고, 같은 요청이 다시 와도 두 번 하지 않는다.
+  const chatId = events[1].id;
+  const before = h.state.llmRequests.length;
+  expect((await say("자비스 내일 날씨 어때?", { chatId, requestId })).map((e) => e.t)).toEqual(["heard", "chat"]);
+  expect(h.state.llmRequests.length).toBe(before);
+  expect((await say("자비스 모레는?", { chatId, requestId: crypto.randomUUID() }))[1].id).toBe(chatId);
+  // 닫으라는 말은 시킨 일이 아니다.
+  expect(await say("자비스 고마워", { chatId })).toEqual([{ text: "고마워", called: true }]);
+
   await h.call("POST", "/chat", { text: "내일 뭐 있어?", requestId: crypto.randomUUID() });
   expect(last().reasoning_effort).toBeUndefined();
   expect(last().messages.at(-1)!.content).not.toContain("소리로 읽어 준다");
+});
+
+test("답의 꼬리표만 지우고 본문의 괄호는 둔다", () => {
+  expect(withoutTag("좋습니다. [2026-12-27 03:10][voice]")).toBe("좋습니다.");
+  for (const text of ["할 일 [급함]", "[2026-12-27] 회의가 있습니다.", "[문서](https://x.y)"]) expect(withoutTag(text)).toBe(text);
 });

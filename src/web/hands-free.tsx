@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Message } from "../shared/types";
-import { api, ApiError } from "./api";
+import { isDone } from "../shared/voice";
+import { type Answering, api, ApiError } from "./api";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
 import { canRecord, openEar, type Ear, myVoice, prime, saveVoice, speak, spoken, voices } from "./voice";
@@ -10,8 +11,6 @@ const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
 /** 잠깐 못 듣게 되면 이만큼 쉬고 다시 듣는다. */
 const REST_MS = 5_000;
 const REOPEN_MS = 2_000;
-/** 이렇게만 말하면 말하는 화면을 닫는다. */
-const DONE = /^(그만|됐어|닫아|닫아 ?줘|고마워|끝)(요)?[.!]?$/;
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
 const FOLLOW_MS = 8_000;
 /** 말하는 도중에 듣기를 그만두지 않는다. 넘기지 못한 소리가 나도 이 뒤에는 다시 불러야 한다. */
@@ -33,8 +32,8 @@ const WORDS: Record<Phase, string> = {
 };
 
 /** 화면이 열려 있는 동안 "자비스"를 기다리고, 들은 일을 시키고, 답을 소리로 읽는다. */
-export function HandsFree({ working, last, onSay }: {
-  working: boolean; last?: Message; onSay(text: string): Promise<boolean>;
+export function HandsFree({ working, last, chat, onSay }: {
+  working: boolean; last?: Message; chat(): string | undefined; onSay(text: string, answer: Answering): Promise<boolean>;
 }) {
   const [phase, setPhase] = useState<Phase>("opening");
   /** 부르면 말하는 화면을 펼친다. */
@@ -50,8 +49,8 @@ export function HandsFree({ working, last, onSay }: {
   /** 말하는 화면을 닫으면 올라간다. 닫기 전에 시작한 일이 화면을 다시 펼치지 않게 한다. */
   const round = useRef(0);
   const gone = useRef(false);
-  const now = useRef({ onSay });
-  now.current = { onSay };
+  const now = useRef({ chat, onSay });
+  now.current = { chat, onSay };
   /** 마이크나 키처럼 직접 풀어야 하는 문제 */
   const [problem, setProblem] = useState("");
   /** 올리면 마이크를 다시 연다. */
@@ -143,22 +142,25 @@ export function HandsFree({ working, last, onSay }: {
     ear.current?.open(false);
     if (awake) setPhase("writing");
     try {
-      const { text, called } = await api.hear(audio, awake);
-      if (gone.current || mine !== round.current) return;
-      if (DONE.test(text)) return leave();
+      const { text, called, answer } = await api.hear(audio, awake, now.current.chat());
+      if (gone.current) return;
+      // 그사이 말하는 화면을 닫았어도 서버는 이미 일을 시작했다. 대화에는 보여 준다.
+      if (mine !== round.current) return void (answer && now.current.onSay(text, answer));
+      if (isDone(text)) return leave();
       if (!text && !called) return wait(false);
       setAsked(text);
       setAnswer("");
       setTalking(true);
-      if (!text) return void (await say("네"));
+      if (!answer) return void (await say("네"));
       setPhase("thinking");
       waiting.current = true;
-      if (!(await now.current.onSay(text)) && !gone.current && mine === round.current) {
+      if (!(await now.current.onSay(text, answer)) && !gone.current && mine === round.current) {
         waiting.current = false;
         await say("보내지 못했습니다. 다시 말씀해 주세요.");
       }
     } catch (e) {
       if (gone.current || mine !== round.current) return;
+      if (e instanceof ApiError && e.status === 409) return void (await say("앞의 일을 아직 하고 있습니다."));
       // 잠깐 끊기거나 1분 한도에 걸린 것이면 계속 듣는다. 키가 없는 것처럼 다시 해도 안 되는 일이면 끈다.
       if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500 && e.status !== 429)) return stop(messageOf(e));
       setPhase("resting");

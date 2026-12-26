@@ -23,9 +23,9 @@ function meterOf(stream: MediaStream) {
 
 /** 말소리 앞부분이 잘리지 않게 늘 녹음하고, 조용하면 이만큼마다 버리고 새로 시작한다. */
 const FRESH_MS = 2_500;
-const SHORT_PAUSE_MS = 600;
+const SHORT_PAUSE_MS = 400;
 /** 시키는 말은 생각하며 잠깐 멈추기도 하니 조금 더 기다린다. */
-const TALK_PAUSE_MS = 900;
+const TALK_PAUSE_MS = 650;
 const MIN_SPEECH_MS = 250;
 const MAX_SPEECH_MS = 20_000;
 /** 텔레비전처럼 계속 말소리가 나도 무료 한도(1분 20번)를 넘지 않게 한다. */
@@ -170,7 +170,7 @@ export function speak(text: string): Promise<void> {
     if (voice) words.voice = voice;
     // 차분한 집사처럼 낮은 소리로, 답답하지 않게 조금 빠르게 읽는다.
     words.pitch = voice && MALE.test(voice.name) ? 0.85 : 0.65;
-    words.rate = 1.1;
+    words.rate = 1.15;
     let blocked = setTimeout(end, 3_000);
     function end() { clearTimeout(blocked); resolve(); }
     words.onstart = () => { clearTimeout(blocked); blocked = setTimeout(end, 90_000); };

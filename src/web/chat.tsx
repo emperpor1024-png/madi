@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Approval, ChatEvent, Message } from "../shared/types";
-import { api } from "./api";
+import { api, type Answering } from "./api";
 import { ApprovalCard } from "./approval";
 import { HandsFree, handsFree } from "./hands-free";
 import { Markdown } from "./markdown";
@@ -83,7 +83,7 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
   useLayoutEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, approvals, working]);
 
   /** 보내지 못했으면 false. 입력한 글은 입력창에 그대로 둔다. */
-  async function send(text?: string, spoken = false): Promise<boolean> {
+  async function send(text?: string, answer?: Answering): Promise<boolean> {
     setError("");
     setWorking("생각하는 중");
     if (text) {
@@ -112,10 +112,10 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
       if (shown.current !== current) return;
       if (event.t === "tool") setWorking(`${event.label} 하는 중`);
       else if (event.t === "approval") setApprovals((list) => [...list, event.approval]);
-      else setMessages((list) => [...list, event.message]);
+      else if (event.t === "message") setMessages((list) => [...list, event.message]);
     };
     try {
-      await api.send({ chatId: current, text, requestId, spoken }, onEvent);
+      await (answer ? answer(onEvent) : api.send({ chatId: current, text, requestId }, onEvent));
     } catch (e) {
       if (!accepted && shown.current === current) {
         setError(messageOf(e));
@@ -184,7 +184,7 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
         {error && <p class="error" role="alert">{error}</p>}
         <div ref={end} class="end" />
       </main>
-      {hands && visible && <HandsFree working={!!working} last={last} onSay={(text) => send(text, true)} />}
+      {hands && visible && <HandsFree working={!!working} last={last} chat={() => shown.current} onSay={send} />}
       <Composer busy={!!working} onSend={send} />
     </>
   );

@@ -8,7 +8,7 @@ import { recall } from "../memory/store";
 import { specsFor, TOOLS } from "../tools";
 import type { Gate } from "./gate";
 import { runTurn } from "./loop";
-import { systemPrompt, withClock } from "./prompt";
+import { systemPrompt, withClock, withoutTag } from "./prompt";
 import { LostTurn, type TurnLease } from "./turn";
 
 const HISTORY_MESSAGES = 20;
@@ -65,7 +65,7 @@ export async function answer(
     taint.personal = recent.some((m) => m.meta.personal);
     const history: LlmMessage[] = recent
       .filter((m) => !m.meta.error && m.content)
-      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS), spoken) : m.content.slice(0, HISTORY_CHARS) }));
+      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS), spoken) : withoutTag(m.content).slice(0, HISTORY_CHARS) }));
 
     let policy = DEFAULT_SETTINGS.switch_ai;
     const llm = createLlm(targets, {
@@ -78,7 +78,7 @@ export async function answer(
         return policy === "always" || (policy === "public" && !taint.personal);
       },
     }, spoken);
-    content = await runTurn({
+    content = withoutTag(await runTurn({
       llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId,
       keepLease: () => lease.keep(),
       hasCards: recent.some((m) => m.meta.approvals?.length),
@@ -87,7 +87,7 @@ export async function answer(
       traces: meta.tools, approvals: meta.approvals, taint,
       onTool: (label) => emit({ t: "tool", label }),
       onApproval: (approval: Approval) => emit({ t: "approval", approval }),
-    });
+    }));
     if (llm.current().label !== targets[0]!.label) meta.answeredBy = llm.current().label;
   } catch (error) {
     if (error instanceof LostTurn) return;

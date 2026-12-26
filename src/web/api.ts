@@ -31,6 +31,29 @@ async function request(method: string, path: string, body?: object | Blob): Prom
 const json = async <T>(method: string, path: string, body?: object | Blob): Promise<T> =>
   (await request(method, path, body)).json();
 
+export type Answering = (onEvent: (event: ChatEvent) => void) => Promise<void>;
+
+async function* events(response: Response): AsyncGenerator<ChatEvent> {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const lines = buffer.split("\n");
+    buffer = lines.pop()!;
+    for (const line of lines) yield JSON.parse(line);
+  }
+}
+
+async function follow(stream: AsyncGenerator<ChatEvent>, onEvent: (event: ChatEvent) => void) {
+  for (;;) {
+    const { done, value } = await stream.next();
+    if (done) return;
+    onEvent(value);
+  }
+}
+
 export const api = {
   login: (email: string, password: string) => json("POST", "/login", { email, password }),
   linkLogin: (access_token: string, refresh_token: string) => json("POST", "/login/link", { access_token, refresh_token }),
@@ -42,7 +65,6 @@ export const api = {
   removePasskey: (id: string) => json<PasskeyState>("DELETE", `/passkeys/${id}`),
   logout: () => json("POST", "/logout"),
   logoutOthers: () => json("POST", "/logout/others"),
-  hear: (audio: Blob, awake: boolean) => json<{ text: string; called: boolean }>("POST", `/voice/${awake ? "awake" : "call"}`, audio),
   chats: () => json<Chat[]>("GET", "/chats"),
   chat: (id: string) => json<{ working: boolean; messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
   notes: () => json<Note[]>("GET", "/notes"),
@@ -77,17 +99,19 @@ export const api = {
   saveSettings: (settings: Settings) => json<Settings>("PUT", "/settings", settings),
 
   /** text가 없으면 마지막 말을 다시 처리한다. */
-  async send(input: { chatId?: string; text?: string; requestId?: string; spoken?: boolean }, onEvent: (event: ChatEvent) => void) {
+  async send(input: { chatId?: string; text?: string; requestId?: string }, onEvent: (event: ChatEvent) => void) {
     const response = await request("POST", "/chat", input);
-    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      buffer += value;
-      const lines = buffer.split("\n");
-      buffer = lines.pop()!;
-      for (const line of lines) onEvent(JSON.parse(line));
-    }
+    await follow(events(response), onEvent);
+  },
+
+  /** 들은 말. 시킨 말이면 서버가 이미 답하기 시작했으므로 answer로 나머지를 받는다. */
+  async hear(audio: Blob, awake: boolean, chatId?: string): Promise<{ text: string; called: boolean; answer?: Answering }> {
+    const query = new URLSearchParams({ requestId: crypto.randomUUID(), ...(chatId ? { chatId } : {}) });
+    const response = await request("POST", `/voice/${awake ? "awake" : "call"}?${query}`, audio);
+    if (response.headers.get("content-type")?.startsWith("application/json")) return response.json();
+    const stream = events(response);
+    const { value } = await stream.next();
+    if (value?.t !== "heard") throw new ApiError("연결이 끊겼습니다.", 0);
+    return { text: value.text, called: value.called, answer: (onEvent) => follow(stream, onEvent) };
   },
 };

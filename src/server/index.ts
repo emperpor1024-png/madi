@@ -7,6 +7,7 @@ import { ConnectionExpired } from "./connections/google";
 import { Connections } from "./connections/store";
 import { Gate } from "./engine/gate";
 import { redoable, retry, retryOf, type RunRow } from "./engine/retry";
+import { withoutTag } from "./engine/prompt";
 import { openTurn } from "./engine/turn";
 import { Push } from "./jobs/push";
 import { tick } from "./jobs/run";
@@ -20,6 +21,7 @@ import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
 import { checkRoom, LABELS, mailText } from "./tools/jobs";
 import { addTodos, openTodos } from "./tools/todos";
+import { isDone } from "../shared/voice";
 import { answerCall, transcribe } from "./voice";
 
 const app = new Hono<App>().basePath("/api");
@@ -171,14 +173,21 @@ app.get("/chats/:id", async (c) => {
     }),
   ]);
   const working = !!turn && Date.parse(turn.turn_until) > Date.now();
-  return c.json({ working, messages: messages.reverse(), approvals: await gate.closeStuck(approvals) });
+  return c.json({ working, messages: messages.reverse().map((m) => (m.role === "assistant" ? { ...m, content: withoutTag(m.content) } : m)), approvals: await gate.closeStuck(approvals) });
 });
 
 app.post("/chat", async (c) => {
   const input = await body(c, z.object({
     chatId: z.uuid().optional(), text: z.string().trim().min(1).max(8000).optional(),
-    requestId: z.uuid().optional(), spoken: z.boolean().optional(),
+    requestId: z.uuid().optional(),
   }));
+  return converse(c, input);
+});
+
+/** 말을 받아 답이 나오는 대로 흘려보낸다. first는 맨 먼저 보낼 소식이다. */
+async function converse(
+  c: Context<App>, input: { chatId?: string; text?: string; requestId?: string; spoken?: boolean }, first?: ChatEvent,
+) {
   const deps = services(c);
   const turn = await openTurn(deps.db, input);
 
@@ -187,12 +196,13 @@ app.post("/chat", async (c) => {
   const encoder = new TextEncoder();
   // 화면이 닫혀 쓰기가 실패해도 작업은 끝까지 간다.
   const emit = (event: ChatEvent) => void writer.write(encoder.encode(`${JSON.stringify(event)}\n`)).catch(() => undefined);
+  if (first) emit(first);
   emit({ t: "chat", id: turn.chatId });
   c.executionCtx.waitUntil(
     (turn.lease ? answer(deps, turn, emit, input.spoken) : Promise.resolve()).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
   );
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
-});
+}
 
 // 화면도 1분에 15번까지만 보내지만, 화면을 거치지 않은 요청도 여기서 막는다.
 app.use("/voice/*", async (c, next) => {
@@ -202,8 +212,14 @@ app.use("/voice/*", async (c, next) => {
 });
 
 // 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.
-app.post("/voice/:mode{call|awake}", async (c) =>
-  c.json(answerCall(await transcribe(services(c).keys, c.req.raw), c.req.param("mode") === "awake")));
+// 시킨 말이면 화면에 돌려보냈다가 다시 받지 않고 바로 답하기 시작한다.
+app.post("/voice/:mode{call|awake}", async (c) => {
+  const input = z.object({ chatId: z.uuid().optional(), requestId: z.uuid().optional() }).safeParse(c.req.query());
+  if (!input.success) throw new UserError("입력한 내용을 확인해 주세요.");
+  const heard = answerCall(await transcribe(services(c).keys, c.req.raw), c.req.param("mode") === "awake");
+  if (!heard.text || isDone(heard.text)) return c.json(heard);
+  return converse(c, { ...input.data, text: heard.text, spoken: true }, { t: "heard", ...heard });
+});
 
 app.post("/approvals/:id/approve", async (c) => {
   const { db, gate } = services(c);

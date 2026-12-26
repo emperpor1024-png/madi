@@ -11,6 +11,8 @@
     { "name": "LOGIN_LIMIT", "namespace_id": "7230114", "simple": { "limit": 10, "period": 60 } },
     { "name": "VOICE_LIMIT", "namespace_id": "7230115", "simple": { "limit": 20, "period": 60 } }
   ],
+  // DB가 서울에 있다. 한국에서 와도 LA에서 도는 일이 있어 DB 옆에서 돌게 정해 둔다.
+  "placement": { "region": "aws:ap-northeast-2" },
   // 1분마다 때가 된 자동 작업을 하나씩 한다. 무료 요금제는 계정에 5개까지다.
   "triggers": { "crons": ["* * * * *"] },
   "assets": {
