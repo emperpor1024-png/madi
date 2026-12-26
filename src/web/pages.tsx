@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Chat, Note, ProviderState } from "../shared/types";
+import type { Approval, Chat, Memory, Note, ProviderState } from "../shared/types";
 import { api } from "./api";
 import { messageOf, Page, when } from "./ui";
 
@@ -12,10 +12,17 @@ function useLoad<T>(load: () => Promise<T>) {
 
 export function ListPage() {
   const { data, error } = useLoad<Chat[]>(api.chats);
+  const { data: pending } = useLoad<Approval[]>(api.pending);
   return (
     <Page title="마디" back="#/">
+      {!!pending?.length && (
+        <nav class="rows waiting" aria-label="승인을 기다리는 일">
+          {pending.map((a) => <a key={a.id} href={`#/c/${a.chat_id}`}><span>{a.preview.title}</span><b>확인하기</b></a>)}
+        </nav>
+      )}
       <nav class="rows">
         <a href="#/notes">메모</a>
+        <a href="#/memories">기억</a>
         <a href="#/settings">설정</a>
       </nav>
       <h2>지난 대화</h2>
@@ -43,6 +50,53 @@ export function NotesPage() {
         </article>
       ))}
     </Page>
+  );
+}
+
+const KINDS: [Memory["kind"], string][] = [
+  ["preference", "취향"], ["value", "자주 쓰는 값"], ["task", "진행 중인 일"], ["done", "끝낸 일"],
+];
+
+export function MemoriesPage() {
+  const { data, setData, error } = useLoad<Memory[]>(api.memories);
+  const [failed, setFailed] = useState("");
+
+  async function forget(id: string) {
+    setFailed("");
+    try {
+      await api.forget(id);
+      setData((list) => list?.filter((m) => m.id !== id));
+    } catch (e) {
+      setFailed(messageOf(e));
+    }
+  }
+
+  return (
+    <Page title="기억" back="#/list">
+      {(error || failed) && <p class="error" role="alert">{error || failed}</p>}
+      {data?.length === 0 && <p class="hint">대화에서 "기억해 줘"라고 말하면 여기에 모입니다.</p>}
+      {KINDS.map(([kind, label]) => {
+        const list = data?.filter((m) => m.kind === kind) ?? [];
+        return list.length > 0 && (
+          <section key={kind}>
+            <h2>{label}</h2>
+            {list.map((m) => <MemoryRow key={m.id} memory={m} onForget={() => forget(m.id)} />)}
+          </section>
+        );
+      })}
+    </Page>
+  );
+}
+
+function MemoryRow({ memory, onForget }: { memory: Memory; onForget(): void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <div class="memory">
+      <p><strong>{memory.key}</strong>{memory.value}</p>
+      {asking
+        ? <><button class="plain" onClick={() => setAsking(false)}>취소</button><button class="plain danger" onClick={onForget}>지우기</button></>
+        : <button class="plain" aria-label={`${memory.key} 지우기`} onClick={() => setAsking(true)}>지우기</button>}
+    </div>
   );
 }
 

@@ -56,6 +56,13 @@ export interface Note {
   created_at: string;
 }
 
+export interface Memory {
+  id: string;
+  kind: "preference" | "value" | "task" | "done";
+  key: string;
+  value: string;
+}
+
 export type ProviderId = "gemini" | "groq" | "openai" | "tavily";
 
 export interface ProviderState {

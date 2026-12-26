@@ -1,11 +1,11 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import type { Approval, Chat, ChatEvent, Message, Note } from "../shared/types";
+import type { Approval, Chat, ChatEvent, Memory, Message, Note } from "../shared/types";
 import { answer, openTurn } from "./engine/chat";
 import { Gate } from "./engine/gate";
 import { login, logout, requireSession } from "./lib/auth";
 import { Db } from "./lib/db";
-import type { App } from "./lib/env";
+import { type App, missingSettings } from "./lib/env";
 import { publicMessage, UserError } from "./lib/errors";
 import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
@@ -16,6 +16,10 @@ app.use(async (c, next) => {
   // 다른 사이트에서 보낸 변경 요청을 막는다. 쿠키의 SameSite=Strict와 함께 두 겹이다.
   if (!["GET", "HEAD"].includes(c.req.method) && c.req.header("origin") !== new URL(c.req.url).origin) {
     throw new UserError("허용되지 않은 요청입니다.", 403);
+  }
+  const missing = missingSettings(c.env);
+  if (missing.length) {
+    throw new UserError(`서버 설정이 끝나지 않았습니다. Cloudflare의 madi 설정에 ${missing.join(", ")} 값을 넣어 주세요.`, 503);
   }
   await next();
   c.header("cache-control", "no-store");
@@ -97,17 +101,29 @@ app.post("/chat", async (c) => {
   const emit = (event: ChatEvent) => void writer.write(encoder.encode(`${JSON.stringify(event)}\n`)).catch(() => undefined);
   emit({ t: "chat", id: chatId });
   c.executionCtx.waitUntil(
-    answer(deps, chatId, emit).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
+    answer(deps, { chatId, retry: !input.text }, emit).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
   );
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
 });
 
 app.post("/approvals/:id/approve", async (c) => {
   const { db, gate } = services(c);
-  const { approval, summary } = await gate.approve(id(c));
-  const message = await db.insert<Message>("messages", { chat_id: approval.chat_id, role: "assistant", content: summary });
-  return c.json({ approval, message });
+  const approvalId = id(c);
+  const work = (async () => {
+    const { approval, summary } = await gate.approve(approvalId);
+    const message = await db.insert<Message>("messages", { chat_id: approval.chat_id, role: "assistant", content: summary });
+    return { approval, message };
+  })();
+  // 누르자마자 앱을 닫아도 실행과 기록은 끝까지 간다.
+  c.executionCtx.waitUntil(work.catch(() => undefined));
+  return c.json(await work);
 });
+
+app.get("/approvals", async (c) =>
+  c.json(await services(c).db.select<Approval>("approvals", {
+    select: "id,chat_id,tool,preview,status,error,expires_at",
+    status: "eq.pending", expires_at: `gt.${new Date().toISOString()}`, order: "created_at.desc", limit: 20,
+  })));
 
 app.post("/approvals/:id/cancel", async (c) => {
   const { db, gate } = services(c);
@@ -120,6 +136,17 @@ app.post("/approvals/:id/cancel", async (c) => {
 
 app.get("/notes", async (c) =>
   c.json(await services(c).db.select<Note>("notes", { order: "created_at.desc", limit: 200 })));
+
+app.get("/memories", async (c) =>
+  c.json(await services(c).db.select<Memory>("memories", {
+    select: "id,kind,key,value", status: "eq.active", order: "updated_at.desc", limit: 200,
+  })));
+
+// 화면에서 본인이 직접 누르는 삭제다. AI가 쓰는 도구에는 이 기능이 없다.
+app.delete("/memories/:id", async (c) => {
+  await services(c).db.delete("memories", { id: `eq.${id(c)}` });
+  return c.json({ ok: true });
+});
 
 const Provider = z.enum(["gemini", "groq", "openai", "tavily"]);
 

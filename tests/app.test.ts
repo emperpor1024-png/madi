@@ -188,6 +188,47 @@ test("도구를 끝없이 부르면 멈추고, 외부 호출은 무료 한도 50
   expect(h.state.outbound).toBeLessThanOrEqual(50);
 });
 
+test("중간에 실패해도 승인 카드가 남고, 다시 시도할 때 이미 한 일을 알려 준다", async () => {
+  await h.pool.query("insert into notes (user_id, content) values ($1, '옛 메모')", [OWNER.id]);
+  const { rows: [old] } = await h.pool.query("select id from notes");
+  const steps = [
+    { calls: [["save_note", { content: "새 메모" }], ["delete_note", { id: old.id }]] as [string, object][] },
+    new Response("quota", { status: 429 }),
+  ];
+  h.state.llm = () => steps.shift()!;
+  const events = await h.say("새로 적고 옛 메모는 지워");
+  const { meta } = events.at(-1).message;
+  expect(meta.error).toContain("한도");
+  expect(meta.approvals).toHaveLength(1);
+  expect(meta.tools).toHaveLength(1);
+
+  h.state.llm = () => ({ content: "했습니다." });
+  await h.call("POST", "/chat", { chatId: events[0].id });
+  const system = h.state.llmRequests.at(-1)!.messages[0]!.content;
+  expect(system).toContain('save_note {"tags":[],"content":"새 메모"}');
+  await h.say("다음 일", events[0].id);
+  expect(h.state.llmRequests.at(-1)!.messages[0]!.content).not.toContain("save_note");
+});
+
+test("기다리는 승인을 모아 보고, 기억은 화면에서 지울 수 있다", async () => {
+  const approval = await requestDelete();
+  expect((await h.json("GET", "/approvals")).map((a: { id: string }) => a.id)).toEqual([approval.id]);
+  await h.call("POST", `/approvals/${approval.id}/cancel`);
+  expect(await h.json("GET", "/approvals")).toEqual([]);
+  await h.pool.query("insert into memories (user_id, kind, key, value) values ($1, 'value', '집', '서울')", [OWNER.id]);
+  const [memory] = await h.json("GET", "/memories");
+  await h.call("DELETE", `/memories/${memory.id}`);
+  expect(await count("memories")).toBe(0);
+});
+
+test("서버 설정이 빠지면 무엇이 빠졌는지 알려 준다", async () => {
+  h.env.SUPABASE_SECRET_KEY = "";
+  const response = await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
+  h.env.SUPABASE_SECRET_KEY = SECRET;
+  expect(response.status).toBe(503);
+  expect(response.text).toContain("SUPABASE_SECRET_KEY");
+});
+
 test("AI가 실패하면 이유를 남기고, 다시 시도하면 같은 말을 이어서 처리한다", async () => {
   h.state.llm = () => new Response("quota", { status: 429 });
   const events = await h.say("안녕");

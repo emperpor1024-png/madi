@@ -5,6 +5,12 @@ export interface Env {
   MASTER_KEY: string;
 }
 
+/** 빠진 설정이 있으면 이름을 알려 준다. 값은 드러내지 않는다. */
+export function missingSettings(env: Env): string[] {
+  const names = ["SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY", "MASTER_KEY"] as const;
+  return names.filter((name) => !env[name]);
+}
+
 export interface Session {
   userId: string;
   accessToken: string;

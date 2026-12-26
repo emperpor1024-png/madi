@@ -18,10 +18,7 @@ interface Turn {
   messages: LlmMessage[];
   onTool(label: string): void;
   onApproval(approval: Approval): void;
-}
-
-export interface TurnResult {
-  content: string;
+  /** 중간에 실패해도 그때까지 한 일이 남도록, 부르는 쪽이 만든 목록에 적는다. */
   traces: ToolTrace[];
   approvals: string[];
 }
@@ -34,11 +31,10 @@ export function toolSpecs(tools: Tool[]): ToolSpec[] {
 }
 
 /** 모델이 답을 낼 때까지 도구를 고르고 실행하기를 되풀이한다. */
-export async function runTurn(turn: Turn): Promise<TurnResult> {
+export async function runTurn(turn: Turn): Promise<string> {
   const messages = [...turn.messages];
   const specs = toolSpecs(turn.tools);
-  const traces: ToolTrace[] = [];
-  const approvals: string[] = [];
+  const { traces, approvals } = turn;
   let calls = 0;
   let sawOutsideText = false;
 
@@ -46,7 +42,7 @@ export async function runTurn(turn: Turn): Promise<TurnResult> {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
     const reply = await turn.llm.chat(messages, specs, allowTools);
     if (!allowTools || !reply.tool_calls?.length) {
-      return { content: reply.content?.trim() || "답을 만들지 못했습니다. 다시 말씀해 주세요.", traces, approvals };
+      return reply.content?.trim() || "답을 만들지 못했습니다. 다시 말씀해 주세요.";
     }
     messages.push(reply);
 

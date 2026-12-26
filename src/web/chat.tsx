@@ -5,6 +5,10 @@ import { ApprovalCard } from "./approval";
 import { Markdown } from "./markdown";
 import { Icon, messageOf } from "./ui";
 
+/** 답이 없는 말이 이보다 오래됐으면 처리가 끊긴 것으로 본다. */
+const GIVE_UP_MS = 90_000;
+const POLL_MS = 3_000;
+
 const EXAMPLES = [
   "이번 주말 서울 날씨 찾아서 정리해 줘",
   "치과 예약은 1월 9일 3시라고 적어 둬",
@@ -42,6 +46,16 @@ export function ChatView({ chatId }: { chatId?: string }) {
     if (chatId) void load(chatId);
   }, [chatId]);
 
+  // 앱을 나간 사이 연결이 끊겨도 서버는 잠시 더 일한다. 답이 올 때까지 확인하고, 오래되면 다시 시도하게 한다.
+  const last = messages.at(-1);
+  const unanswered = last?.role === "user" && !working;
+  const stalled = unanswered && Date.now() - Date.parse(last.created_at) > GIVE_UP_MS;
+  useEffect(() => {
+    if (!unanswered || stalled || !chatId) return;
+    const timer = setInterval(() => void load(chatId), POLL_MS);
+    return () => clearInterval(timer);
+  }, [unanswered, stalled, chatId]);
+
   // 앱을 나갔다 돌아오면 그사이 끝난 답을 가져온다.
   useEffect(() => {
     const refresh = () => {
@@ -53,7 +67,8 @@ export function ChatView({ chatId }: { chatId?: string }) {
 
   useLayoutEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, approvals, working]);
 
-  async function send(text?: string) {
+  /** 보내지 못했으면 false. 입력한 글은 입력창에 그대로 둔다. */
+  async function send(text?: string): Promise<boolean> {
     setError("");
     setWorking("생각하는 중");
     if (text) {
@@ -64,9 +79,11 @@ export function ChatView({ chatId }: { chatId?: string }) {
       setMessages((list) => list.filter((m, i) => !(m.meta.error && i === list.length - 1)));
     }
     let current = shown.current;
+    let accepted = false;
     let finished = false;
     const onEvent = (event: ChatEvent) => {
       if (event.t === "chat") {
+        accepted = true;
         // 답을 기다리는 동안 다른 대화로 옮겼다면 화면을 건드리지 않는다.
         if (shown.current !== current) return;
         current = shown.current = event.id;
@@ -81,11 +98,17 @@ export function ChatView({ chatId }: { chatId?: string }) {
     };
     try {
       await api.send({ chatId: current, text }, onEvent);
-      if (!finished && shown.current === current && current) await load(current);
     } catch (e) {
-      if (shown.current === current) setError(messageOf(e));
+      if (!accepted && shown.current === current) {
+        setError(messageOf(e));
+        if (text) setMessages((list) => list.slice(0, -1));
+      }
     }
-    if (shown.current === current) setWorking(null);
+    if (shown.current === current) {
+      if (accepted && !finished && current) await load(current);
+      setWorking(null);
+    }
+    return accepted;
   }
 
   function settle(approval: Approval, message: Message) {
@@ -93,10 +116,9 @@ export function ChatView({ chatId }: { chatId?: string }) {
     setMessages((list) => [...list, message]);
   }
 
-  const last = messages.at(-1);
-  // 답이 저장되기 전에 온 승인 요청은 진행 표시 옆에 둔다.
+  // 답이 아직 없거나 끊긴 승인 요청도 사라지지 않게 끝에 보여 준다.
   const placed = new Set(messages.flatMap((m) => m.meta.approvals ?? []));
-  const floating = working ? approvals.filter((a) => !placed.has(a.id) && a.status === "pending") : [];
+  const floating = approvals.filter((a) => !placed.has(a.id));
   const card = (a: Approval) => <ApprovalCard key={a.id} approval={a} onSettled={settle} />;
 
   return (
@@ -128,7 +150,13 @@ export function ChatView({ chatId }: { chatId?: string }) {
             </article>
           ))}
           {floating.map(card)}
-          {working && <p class="working">{working}</p>}
+          {(working || (unanswered && !stalled)) && <p class="working">{working ?? "처리하는 중"}</p>}
+          {stalled && (
+            <div class="failed">
+              <p class="error">처리하다가 끊겼습니다.</p>
+              <button onClick={() => send()}>다시 시도</button>
+            </div>
+          )}
         </div>
         {error && <p class="error" role="alert">{error}</p>}
         <div ref={end} class="end" />
@@ -154,7 +182,7 @@ function Trace({ message }: { message: Message }) {
   );
 }
 
-function Composer({ busy, onSend }: { busy: boolean; onSend(text: string): void }) {
+function Composer({ busy, onSend }: { busy: boolean; onSend(text: string): Promise<boolean> }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
 
@@ -164,22 +192,23 @@ function Composer({ busy, onSend }: { busy: boolean; onSend(text: string): void 
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
 
-  function submit() {
-    if (!text.trim() || busy) return;
-    onSend(text.trim());
+  async function submit() {
+    const sent = text.trim();
+    if (!sent || busy) return;
     setText("");
+    if (!(await onSend(sent))) setText((now) => now || sent);
   }
 
   return (
-    <form class="composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <form class="composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <textarea
-        ref={field} rows={1} value={text} placeholder="시킬 일을 적어 주세요" aria-label="시킬 일"
+        ref={field} rows={1} maxLength={8000} value={text} placeholder="시킬 일을 적어 주세요" aria-label="시킬 일"
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {
           // 한글 조합 중의 Enter는 글자를 끝내는 키다. 휴대폰에서는 줄바꿈으로 둔다.
           if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) {
             e.preventDefault();
-            submit();
+            void submit();
           }
         }}
       />

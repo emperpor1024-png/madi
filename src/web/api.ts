@@ -1,4 +1,4 @@
-import type { Approval, Chat, ChatEvent, Message, Note, ProviderId, ProviderState } from "../shared/types";
+import type { Approval, Chat, ChatEvent, Memory, Message, Note, ProviderId, ProviderState } from "../shared/types";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -34,6 +34,9 @@ export const api = {
   chats: () => json<Chat[]>("GET", "/chats"),
   chat: (id: string) => json<{ messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
   notes: () => json<Note[]>("GET", "/notes"),
+  pending: () => json<Approval[]>("GET", "/approvals"),
+  memories: () => json<Memory[]>("GET", "/memories"),
+  forget: (id: string) => json("DELETE", `/memories/${id}`),
   decide: (id: string, action: "approve" | "cancel") =>
     json<{ approval: Approval; message: Message }>("POST", `/approvals/${id}/${action}`),
   providers: () => json<ProviderState[]>("GET", "/providers"),
