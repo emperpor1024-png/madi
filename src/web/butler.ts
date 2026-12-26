@@ -1,15 +1,9 @@
 import wasm from "virtual:ort-wasm";
 import { tongueOf } from "../shared/butler";
-import type { File, FromWorker, ToWorker } from "./butler-worker";
+import { PARTS, type File, type Source } from "../shared/butler-files";
+import type { FromWorker, ToWorker } from "./butler-worker";
 
-// 샘플을 만든 것과 같은 판에 묶어 둔다.
-const MODEL = "https://huggingface.co/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b";
-const URLS: Record<File, string> = {
-  wasm: new URL(wasm, location.href).href,
-  config: `${MODEL}/onnx/tts.json`, letters: `${MODEL}/onnx/unicode_indexer.json`, voice: `${MODEL}/voice_styles/M1.json`,
-  duration: `${MODEL}/onnx/duration_predictor.onnx`, text: `${MODEL}/onnx/text_encoder.onnx`,
-  vector: `${MODEL}/onnx/vector_estimator.onnx`, sound: `${MODEL}/onnx/vocoder.onnx`,
-};
+const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...PARTS };
 const CACHE = "madi-butler-v1";
 const KEY = "madi-butler";
 /** 켜는 동안에만 남긴다. 다음에 열었을 때 남아 있으면 켜다가 앱이 꺼진 것이다. */
@@ -65,7 +59,7 @@ function hear(message: FromWorker) {
     waiting.delete(message.id);
   } else {
     console.error("butler", message.why);
-    shut("목소리를 켜지 못했습니다. 연결과 남은 저장 공간을 확인하고 다시 눌러 주세요.");
+    shut(/^Error: (html|size|hash) /.test(message.why) ? "받은 파일이 올바르지 않아 저장하지 않았습니다. 다른 와이파이에서 다시 눌러 주세요." : "목소리를 켜지 못했습니다. 연결과 남은 저장 공간을 확인하고 다시 눌러 주세요.");
   }
 }
 
@@ -75,7 +69,7 @@ function open() {
   worker = new Worker(new URL("./butler-worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => hear(data);
   worker.onerror = (e) => hear({ t: "failed", why: e.message });
-  worker.postMessage({ t: "load", urls: URLS, cache: CACHE } satisfies ToWorker);
+  worker.postMessage({ t: "load", files: FILES, cache: CACHE } satisfies ToWorker);
 }
 
 export const butler = {
@@ -94,7 +88,7 @@ export const butler = {
     }
     if (!localStorage.getItem(HAD)) return open();
     // 저장 공간이 모자라면 브라우저가 지우기도 한다. 이동통신으로 400MB를 말없이 다시 받지 않는다.
-    void caches.open(CACHE).then((cache) => cache.match(URLS.vector)).then((kept) => {
+    void caches.open(CACHE).then((cache) => cache.match(PARTS.vector.url)).then((kept) => {
       if (worker || localStorage.getItem(KEY) !== "on") return;
       if (kept) return open();
       localStorage.removeItem(KEY);

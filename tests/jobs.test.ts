@@ -1,6 +1,8 @@
 import { importJWK, jwtVerify } from "jose";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { Push } from "../src/server/jobs/push";
 import { nextRun, scheduleText } from "../src/server/jobs/schedule";
+import { Db } from "../src/server/lib/db";
 import type { JobView, Run } from "../src/shared/types";
 import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
 
@@ -600,4 +602,35 @@ test("혼자 도는 정리에서 할 일을 읽되 고치지는 못한다", asyn
   expect(answers[1]).toContain("없는 도구");
   expect(await h.json("GET", "/todos")).toHaveLength(1);
   await h.pool.query("truncate todos");
+});
+
+test("크론이 겹쳐 돌아도 작업 하나는 한 번만 한다", async () => {
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약 드세요", at_time: "08:00" });
+  await due();
+  h.services.pushes = [];
+  // 저마다 다른 DB 연결로 실제 Postgres의 같은 줄을 동시에 집는다.
+  await Promise.all(Array.from({ length: 8 }, () => h.tick()));
+  expect(await jobMessages()).toHaveLength(1);
+  expect((await h.pool.query("select 1 from alerts")).rowCount).toBe(1);
+  expect(h.services.pushes).toHaveLength(1);
+});
+
+test("같은 기기에서 다른 계정이 알림을 켜면 앞 계정의 알림은 그 기기로 가지 않는다", async () => {
+  const other = "22222222-2222-4222-8222-222222222222";
+  await h.pool.query("alter table auth.users disable trigger only_one_owner");
+  await h.pool.query("insert into auth.users values ($1, 'b')", [other]);
+  await h.pool.query("alter table auth.users enable trigger only_one_owner");
+  try {
+    await h.pool.query("insert into alerts (user_id, title, body) values ($1, 'a', '앞 계정의 것')", [OWNER.id]);
+    await new Push(h.env, Db.asServer(h.env), other).subscribe(DEVICE, "https://madi.test");
+    expect(await waiting(DEVICE)).toEqual([]);
+    const { rows } = await h.pool.query("select user_id from push_subscriptions where endpoint = $1", [DEVICE]);
+    expect(rows).toEqual([{ user_id: other }]);
+    h.services.pushes = [];
+    await new Push(h.env, Db.asServer(h.env), OWNER.id).signal();
+    expect(h.services.pushes).toEqual([]);
+  } finally {
+    await h.pool.query("delete from auth.users where id = $1", [other]);
+    await h.call("POST", "/push", { endpoint: DEVICE });
+  }
 });
