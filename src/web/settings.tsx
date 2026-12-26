@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { ConnectionState, ProviderState, Settings } from "../shared/types";
 import { api } from "./api";
+import { Devices } from "./passkey-settings";
 import { Notifications } from "./push";
 import { messageOf, Page, useAction, useLoad } from "./ui";
 
@@ -35,6 +36,7 @@ export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
       {section("search")}
       <p class="hint">키는 암호화해 서버에만 저장합니다. 저장한 뒤에는 다시 볼 수 없습니다.</p>
       <h2>로그인</h2>
+      <Devices />
       <LogoutOthers />
       <button class="plain" onClick={() => api.logout().finally(onSignedOut)}>로그아웃</button>
     </Page>

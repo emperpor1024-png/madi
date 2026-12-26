@@ -467,3 +467,52 @@ test("다른 기기만 로그아웃하고 지금 기기는 그대로 둔다", as
   expect(h.supabase.logouts.at(-1)).toBe("others");
   expect((await h.call("GET", "/chats")).status).toBe(200);
 });
+
+test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고, 그 뒤에는 막힌다", async () => {
+  const { passkeys } = h.supabase;
+  const answer = (id: string, challenge_id = "00000000-0000-4000-8000-0000000000cc") => ({ challenge_id, credential: { id, response: {} } });
+  try {
+    expect((await h.call("GET", "/passkeys")).text).toBe('{"ready":false,"only":false,"devices":[]}');
+    expect((await h.call("POST", "/login/passkey/start")).status).toBe(503);
+    passkeys.mode = "on";
+    expect((await h.call("POST", "/passkeys/start")).status).toBe(200);
+    const added = await h.call("POST", "/passkeys", answer("iphone"));
+    expect(JSON.parse(added.text)).toMatchObject({ ready: true, only: false, devices: [{ proven: false }] });
+    expect((await h.call("POST", "/passkeys", answer("iphone"))).status).toBe(400);
+    expect((await signIn()).status).toBe(200);
+
+    h.cookies.clear();
+    expect((await h.call("GET", "/passkeys")).status).toBe(401);
+    expect((await h.call("POST", "/passkeys", answer("thief"))).status).toBe(401);
+    expect((await h.call("POST", "/login/passkey", answer("thief"))).status).toBe(400);
+    expect((await h.call("POST", "/login/passkey", answer("iphone", OWNER.id))).status).toBe(400);
+    expect(h.cookies.size).toBe(0);
+    const entered = await h.call("POST", "/login/passkey", answer("iphone"));
+    expect(entered.text).toBe('{"ok":true}');
+    for (const cookie of entered.headers.getSetCookie()) expect(cookie).toMatch(/HttpOnly/);
+    expect((await h.call("GET", "/chats")).status).toBe(200);
+    const [device] = JSON.parse((await h.call("GET", "/passkeys")).text).devices;
+
+    // 이미 로그인한 다른 브라우저는 남지만, 비밀번호로 새로 들어올 수는 없다. 만들던 세션도 지운다.
+    const kept = new Map(h.cookies);
+    h.cookies.clear();
+    h.supabase.logouts.length = 0;
+    expect((await signIn()).status).toBe(403);
+    expect(h.cookies.size).toBe(0);
+    expect(h.supabase.logouts).toEqual(["local"]);
+    passkeys.mode = "broken";
+    expect((await signIn()).status).toBe(503);
+    expect(h.cookies.size).toBe(0);
+
+    // 기기를 모두 잃어버리면 Supabase에서 끄거나 지워서 다시 연다.
+    passkeys.mode = "off";
+    expect((await signIn()).status).toBe(200);
+    passkeys.mode = "on";
+    for (const [name, value] of kept) h.cookies.set(name, value);
+    expect(JSON.parse((await h.call("DELETE", `/passkeys/${device.id}`)).text)).toMatchObject({ only: false, devices: [] });
+    expect((await signIn()).status).toBe(200);
+  } finally {
+    passkeys.mode = "off";
+    passkeys.list = [];
+  }
+});

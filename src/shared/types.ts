@@ -138,3 +138,12 @@ export type ChatEvent =
   | { t: "tool"; label: string }
   | { t: "approval"; approval: Approval }
   | { t: "message"; message: Message };
+
+/** 비밀번호 대신 쓰는 기기들 */
+export interface PasskeyState {
+  /** Supabase에서 이 기능을 켰는지 */
+  ready: boolean;
+  /** 참이면 비밀번호로는 로그인할 수 없다. */
+  only: boolean;
+  devices: { id: string; name: string; created_at: string; proven: boolean }[];
+}

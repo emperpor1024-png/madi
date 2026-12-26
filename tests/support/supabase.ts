@@ -39,12 +39,47 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
       const valid = await jwtVerify(token, sharedSecret).then(() => true, () => false);
       return Response.json({ id: account.id }, { status: valid ? 200 : 403 });
     }
+    if (url.pathname.includes("/passkeys")) return passkey(request, url.pathname.split("/passkeys")[1]!);
     const body = (await request.json()) as Record<string, string>;
     const ok = url.searchParams.get("grant_type") === "password"
       ? body.email === account.email && body.password === account.password
       : body.refresh_token === `refresh-${refresh}`;
     if (!ok) return Response.json({ error: "invalid_grant" }, { status: 400 });
-    return Response.json({ access_token: await sign(account.id, 3600), refresh_token: `refresh-${++refresh}`, expires_in: 3600 });
+    return session();
+  }
+
+  const session = async () =>
+    Response.json({ access_token: await sign(account.id, 3600), refresh_token: `refresh-${++refresh}`, expires_in: 3600 });
+
+  /** 서명은 확인하지 않는다. 등록한 적 있는 id인지만 본다. */
+  const passkeys = { mode: "off" as "off" | "on" | "broken", list: [] as { id: string; credential: string; created_at: string; last_used_at: string | null }[] };
+  const CHALLENGE = "00000000-0000-4000-8000-0000000000cc";
+  async function passkey(request: Request, path: string): Promise<Response> {
+    const refuse = (error_code: string, status = 400) => Response.json({ error_code }, { status });
+    if (passkeys.mode === "off") return refuse("passkey_disabled", 404);
+    if (passkeys.mode === "broken") return refuse("unexpected_failure", 500);
+    if (!path.startsWith("/authentication") && !request.headers.get("authorization")) return refuse("no_authorization", 401);
+    if (request.method === "GET") return Response.json(passkeys.list.map(({ credential: _, ...rest }) => rest));
+    if (request.method === "DELETE") {
+      passkeys.list = passkeys.list.filter((p) => p.id !== path.slice(1));
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/options")) return Response.json({ challenge_id: CHALLENGE, options: path.startsWith("/registration") ? {
+      challenge: "AAAA", rp: { id: "localhost", name: "마디" }, user: { id: "AQID", name: account.email, displayName: account.email },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+      excludeCredentials: passkeys.list.map((p) => ({ type: "public-key", id: p.credential })),
+    } : { challenge: "AAAA", rpId: "localhost", userVerification: "preferred" }, expires_at: 0 });
+    const { challenge_id, credential } = (await request.json()) as { challenge_id: string; credential: { id: string } };
+    if (challenge_id !== CHALLENGE) return refuse("webauthn_challenge_not_found");
+    const known = passkeys.list.find((p) => p.credential === credential.id);
+    if (path === "/registration/verify") {
+      if (known) return refuse("webauthn_credential_exists");
+      passkeys.list.push({ id: crypto.randomUUID(), credential: credential.id, created_at: new Date(Date.now() - 1000).toISOString(), last_used_at: null });
+      return Response.json({});
+    }
+    if (!known) return refuse("webauthn_credential_not_found");
+    known.last_used_at = new Date().toISOString();
+    return session();
   }
 
   async function rest(request: Request, url: URL): Promise<Response> {
@@ -111,6 +146,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
   return {
     sign,
     logouts,
+    passkeys,
     signShared,
     handle(request: Request): Promise<Response> {
       const url = new URL(request.url);

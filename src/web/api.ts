@@ -1,6 +1,7 @@
 import type {
-  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, ProviderId, ProviderState, Run, Settings,
+  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, PasskeyState, ProviderId, ProviderState, Run, Settings,
 } from "../shared/types";
+import type { Answer, Challenge } from "./passkey";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -23,7 +24,7 @@ async function request(method: string, path: string, body?: object): Promise<Res
   });
   if (response.ok) return response;
   const { error } = await response.json().catch(() => ({ error: "서버가 응답하지 않습니다." }));
-  if (response.status === 401 && path !== "/login") onSignedOut();
+  if (response.status === 401 && !path.startsWith("/login")) onSignedOut();
   throw new ApiError(error, response.status);
 }
 
@@ -32,6 +33,12 @@ const json = async <T>(method: string, path: string, body?: object): Promise<T> 
 
 export const api = {
   login: (email: string, password: string) => json("POST", "/login", { email, password }),
+  startPasskeyLogin: () => json<Challenge>("POST", "/login/passkey/start"),
+  passkeyLogin: (answer: Answer) => json("POST", "/login/passkey", answer),
+  passkeys: () => json<PasskeyState>("GET", "/passkeys"),
+  startPasskey: () => json<Challenge>("POST", "/passkeys/start"),
+  addPasskey: (answer: Answer) => json<PasskeyState>("POST", "/passkeys", answer),
+  removePasskey: (id: string) => json<PasskeyState>("DELETE", `/passkeys/${id}`),
   logout: () => json("POST", "/logout"),
   logoutOthers: () => json("POST", "/logout/others"),
   chats: () => json<Chat[]>("GET", "/chats"),

@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createRemoteJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import type { App, Env, Session } from "./env";
 import { UserError } from "./errors";
+import { askPasskeys, passkeyState } from "./passkeys";
 
 const ACCESS = "__Host-madi_access";
 const REFRESH = "__Host-madi_refresh";
@@ -48,7 +49,21 @@ function storeTokens(c: Context, tokens: TokenResponse) {
 export async function login(c: Context<App>, email: string, password: string) {
   const tokens = await requestTokens(c.env, "password", { email, password });
   if (!tokens) throw new UserError("이메일이나 비밀번호가 맞지 않습니다.", 401);
+  // 확인하지 못하면 막는다. 방금 만든 세션도 남기지 않는다.
+  const state = await passkeyState(c.env, tokens.access_token).catch(() => null);
+  if (!state || state.only) {
+    await endSessions(c.env, tokens.access_token, "local");
+    throw new UserError(state ? "비밀번호로는 로그인할 수 없습니다. 등록한 기기로 로그인해 주세요." : "로그인 서버가 응답하지 않습니다.", state ? 403 : 503);
+  }
   storeTokens(c, tokens);
+}
+
+/** 기기로 로그인한다. 이미 로그인한 채로 확인만 할 때도 쓰므로 그때의 세션은 새것으로 바꾼다. */
+export async function loginWithPasskey(c: Context<App>, answer: { challenge_id: string; credential: object }) {
+  const before = getCookie(c, ACCESS);
+  const tokens = (await (await askPasskeys(c.env, "POST", "/authentication/verify", undefined, answer)).json()) as TokenResponse;
+  storeTokens(c, tokens);
+  if (before) await endSessions(c.env, before, "local");
 }
 
 async function endSessions(env: Env, token: string, scope: "local" | "others"): Promise<boolean> {

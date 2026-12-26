@@ -10,7 +10,8 @@ import { openTurn } from "./engine/turn";
 import { Push } from "./jobs/push";
 import { tick } from "./jobs/run";
 import { nextRun, scheduleText } from "./jobs/schedule";
-import { login, logout, logoutOthers, requireSession } from "./lib/auth";
+import { login, loginWithPasskey, logout, logoutOthers, requireSession } from "./lib/auth";
+import { askPasskeys, type Challenge, passkeyState } from "./lib/passkeys";
 import { Db } from "./lib/db";
 import { type App, type Env, missingSettings } from "./lib/env";
 import { publicMessage, UserError } from "./lib/errors";
@@ -66,12 +67,28 @@ function services(c: Context<App>) {
 const OAUTH_COOKIE = "__Host-madi_oauth";
 const googleRedirect = (c: Context<App>) => `${new URL(c.req.url).origin}/api/oauth/google/callback`;
 
-app.post("/login", async (c) => {
-  const { email, password } = await body(c, z.object({ email: z.email(), password: z.string().min(1).max(200) }));
-  // 주소 기준으로만 센다. 계정 기준으로 세면 남이 일부러 틀려서 주인을 못 들어오게 할 수 있다.
+// 주소 기준으로만 센다. 계정 기준으로 세면 남이 일부러 틀려서 주인을 못 들어오게 할 수 있다.
+async function limitLogin(c: Context<App>) {
   const { success } = await c.env.LOGIN_LIMIT.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" });
   if (!success) throw new UserError("시도가 너무 잦습니다. 1분 뒤에 다시 해 주세요.", 429);
+}
+
+const PasskeyAnswer = z.object({ challenge_id: z.uuid(), credential: z.looseObject({ id: z.string().max(2000) }) });
+
+app.post("/login", async (c) => {
+  const { email, password } = await body(c, z.object({ email: z.email(), password: z.string().min(1).max(200) }));
+  await limitLogin(c);
   await login(c, email, password);
+  return c.json({ ok: true });
+});
+
+app.post("/login/passkey/start", async (c) => {
+  await limitLogin(c);
+  return c.json(await (await askPasskeys(c.env, "POST", "/authentication/options", undefined, {})).json() as Challenge);
+});
+
+app.post("/login/passkey", async (c) => {
+  await loginWithPasskey(c, await body(c, PasskeyAnswer));
   return c.json({ ok: true });
 });
 
@@ -106,6 +123,23 @@ app.use(async (c, next) => {
 app.post("/logout/others", async (c) => {
   await logoutOthers(c.env, c.get("session"));
   return c.json({ ok: true });
+});
+
+app.get("/passkeys", async (c) => c.json(await passkeyState(c.env, c.get("session").accessToken)));
+
+app.post("/passkeys/start", async (c) =>
+  c.json(await (await askPasskeys(c.env, "POST", "/registration/options", c.get("session").accessToken, {})).json() as Challenge));
+
+app.post("/passkeys", async (c) => {
+  const { accessToken } = c.get("session");
+  await askPasskeys(c.env, "POST", "/registration/verify", accessToken, await body(c, PasskeyAnswer));
+  return c.json(await passkeyState(c.env, accessToken));
+});
+
+app.delete("/passkeys/:id", async (c) => {
+  const { accessToken } = c.get("session");
+  await askPasskeys(c.env, "DELETE", `/${id(c)}`, accessToken);
+  return c.json(await passkeyState(c.env, accessToken));
 });
 
 app.get("/chats", async (c) =>

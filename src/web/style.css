@@ -177,3 +177,4 @@ form input {
 .login { margin: auto 0; padding: 24px 28px 18vh; }
 .login h1 { font-size: 34px; letter-spacing: -.03em; margin-bottom: 24px; padding-left: 18px; border-left: 4px solid var(--leaf); line-height: 1.2; }
 .login .primary { width: 100%; margin-top: 8px; }
+.login .error { margin-top: 12px; }
