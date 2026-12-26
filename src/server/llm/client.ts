@@ -32,9 +32,8 @@ export interface Llm {
 }
 
 const TIMEOUT_MS = 40_000;
-/** 분당 한도에 걸렸을 때 한 번에, 그리고 한 차례에 모두 합쳐 기다리는 시간 */
-const MAX_WAIT_MS = 20_000;
-const MAX_WAITS_MS = 30_000;
+/** 분당 한도에 걸렸을 때 한 차례에 모두 합쳐 기다리는 시간 */
+const MAX_WAIT_MS = 30_000;
 
 interface Rules {
   /** 요청할 때마다 먼저 부른다. */
@@ -65,7 +64,7 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
         const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools);
         if ("reply" in result) return result.reply;
         console.error("llm", target.model, result.status, result.detail);
-        if (result.waitMs && result.waitMs <= MAX_WAIT_MS && waited + result.waitMs <= MAX_WAITS_MS) {
+        if (result.waitMs && waited + result.waitMs <= MAX_WAIT_MS) {
           waited += result.waitMs;
           rules.onWait();
           // 기다리는 동안 처리 권한이 끝나지 않게 먼저 늘린다.

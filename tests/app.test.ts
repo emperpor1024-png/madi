@@ -274,18 +274,26 @@ test("도구를 끝없이 부르면 멈추고, 외부 호출은 무료 한도 50
   expect(h.state.outbound).toBeLessThanOrEqual(50);
 });
 
-test("중간에 실패해도 승인 카드가 남고, 다시 시도할 때 이미 한 일을 알려 준다", async () => {
+test("카드를 만든 뒤 AI가 멈추면 실패로 보이지 않고 카드를 안내한다", async () => {
   await h.pool.query("insert into notes (user_id, content) values ($1, '옛 메모')", [OWNER.id]);
   const { rows: [old] } = await h.pool.query("select id from notes");
+  const steps = [{ calls: [["delete_note", { id: old.id }]] as [string, object][] }, new Response("quota", { status: 429 })];
+  h.state.llm = () => steps.shift()!;
+  const { message } = (await h.say("옛 메모 지워")).at(-1);
+  expect(message.meta.error).toBeUndefined();
+  expect(message.meta.approvals).toHaveLength(1);
+  expect(message.content).toMatch(/^카드에서 확인해 주세요.*한도/);
+});
+
+test("중간에 실패하면 다시 시도할 때 이미 한 일을 알려 준다", async () => {
   const steps = [
-    { calls: [["save_note", { content: "새 메모" }], ["delete_note", { id: old.id }]] as [string, object][] },
+    { calls: [["save_note", { content: "새 메모" }]] as [string, object][] },
     new Response("quota", { status: 429 }),
   ];
   h.state.llm = () => steps.shift()!;
-  const events = await h.say("새로 적고 옛 메모는 지워");
+  const events = await h.say("새로 적어 줘");
   const { meta } = events.at(-1).message;
   expect(meta.error).toContain("한도");
-  expect(meta.approvals).toHaveLength(1);
   expect(meta.tools).toHaveLength(1);
 
   h.state.llm = () => ({ content: "했습니다." });

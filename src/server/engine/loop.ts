@@ -1,5 +1,6 @@
 import type { Approval, ToolTrace } from "../../shared/types";
 import type { Llm, LlmMessage, ToolSpec } from "../llm/client";
+import { UserError } from "../lib/errors";
 import type { Gate } from "./gate";
 import type { Tool } from "./tool";
 
@@ -47,7 +48,14 @@ export async function runTurn(turn: Turn): Promise<string> {
 
   for (let step = 0; ; step++) {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
-    const reply = await turn.llm.chat(messages, turn.specs, allowTools);
+    let reply;
+    try {
+      reply = await turn.llm.chat(messages, turn.specs, allowTools);
+    } catch (error) {
+      // 카드는 이미 만들어졌다. 마무리 말을 못 받았다고 실패로 보이면 사용자가 같은 일을 또 시킨다.
+      if (!approvals.length || !(error instanceof UserError)) throw error;
+      return `카드에서 확인해 주세요. 남은 일이 있었다면 여기서 멈췄습니다. ${error.message}`;
+    }
     if (!allowTools || !reply.tool_calls?.length) {
       // 도구를 부르지 않고 "카드에서 승인해 달라"고만 답하는 모델이 있다. 카드가 없는 대화라면 한 번 바로잡는다.
       if (allowTools && !nudged && !turn.hasCards && !approvals.length && /카드/.test(reply.content ?? "") && /승인|확인|버튼/.test(reply.content ?? "")) {
