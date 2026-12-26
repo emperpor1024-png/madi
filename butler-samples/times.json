@@ -1,0 +1,62 @@
+{
+ "M1-ko": {
+  "made_in": 1.46,
+  "length": 10.36
+ },
+ "M1-en": {
+  "made_in": 1.31,
+  "length": 9.72
+ },
+ "M1-ja": {
+  "made_in": 1.58,
+  "length": 12.5
+ },
+ "M2-ko": {
+  "made_in": 1.37,
+  "length": 10.15
+ },
+ "M2-en": {
+  "made_in": 1.25,
+  "length": 9.52
+ },
+ "M2-ja": {
+  "made_in": 1.6,
+  "length": 12.31
+ },
+ "M3-ko": {
+  "made_in": 1.16,
+  "length": 8.51
+ },
+ "M3-en": {
+  "made_in": 1.14,
+  "length": 7.97
+ },
+ "M3-ja": {
+  "made_in": 1.37,
+  "length": 10.56
+ },
+ "M4-ko": {
+  "made_in": 1.28,
+  "length": 9.69
+ },
+ "M4-en": {
+  "made_in": 1.28,
+  "length": 9.09
+ },
+ "M4-ja": {
+  "made_in": 1.5,
+  "length": 11.86
+ },
+ "M5-ko": {
+  "made_in": 1.4,
+  "length": 10.35
+ },
+ "M5-en": {
+  "made_in": 1.28,
+  "length": 9.7
+ },
+ "M5-ja": {
+  "made_in": 1.6,
+  "length": 12.49
+ }
+}
