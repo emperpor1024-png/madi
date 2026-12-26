@@ -15,7 +15,9 @@ export function Notifications() {
 
   // iPhone은 누른 그 순간에만 허락을 물을 수 있어 가장 먼저 묻는다.
   const enable = () => run(async () => {
-    if ((await Notification.requestPermission()) !== "granted") throw new Error("알림이 막혀 있습니다. iPhone 설정의 알림에서 마디를 허용해 주세요.");
+    if ((await Notification.requestPermission()) !== "granted") throw new Error(/iPhone|iPad/.test(navigator.userAgent)
+      ? "알림이 막혀 있습니다. iPhone 설정의 알림에서 마디를 허용해 주세요."
+      : "알림이 막혀 있습니다. 브라우저의 사이트 설정에서 알림을 허용해 주세요.");
     const [sw, { key }] = await Promise.all([navigator.serviceWorker.ready, api.pushKey()]);
     // 예전 구독이 남아 있으면 키가 달라 새로 만들지 못할 수 있다.
     await (await sw.pushManager.getSubscription())?.unsubscribe();
