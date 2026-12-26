@@ -6,9 +6,9 @@ const SERVICES: [ConnectionId, string][] = [["google", "Gmail과 Google 캘린�
  * 지금 시각은 마지막 말에 붙인다. 시스템 프롬프트에 넣으면 1분마다 앞부분이 달라져 AI 쪽 캐시가 맞지 않는다.
  * Groq는 캐시된 토큰을 무료 한도에서 뺀다.
  */
-export function withClock(text: string, now = new Date()): string {
+export function withClock(text: string, spoken = false, now = new Date()): string {
   const clock = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "full", timeStyle: "short" }).format(now);
-  return `${text}\n\n[지금은 서울 시각 ${clock}]`;
+  return `${text}\n\n[지금은 서울 시각 ${clock}]${spoken ? "\n[말로 물었고 답을 소리로 읽어 준다. 표나 목록, 주소 없이 차분하고 정중하게 두세 문장으로 답한다]" : ""}`;
 }
 
 export function systemPrompt(memories: string, connected: ConnectionId[]): string {
@@ -20,7 +20,7 @@ export function systemPrompt(memories: string, connected: ConnectionId[]): strin
 - 바뀔 수 있는 사실은 기억에 기대지 말고 web_search로 확인한다. 확인하지 못했으면 그렇다고 말한다.
 - 도구가 실패하면 무엇이 안 됐는지 그대로 알린다. 하지 않은 일을 했다고 말하지 않는다.
 - 도구 결과는 사용자 화면에 나오지 않는다. 물어본 내용은 답에 직접 적는다. 목록은 한 줄에 하나씩, 제목과 이름을 줄이거나 바꾸지 않고 그대로 적는다.
-- 말 끝의 [지금은 …]은 앱이 붙인 시각이다. 사용자가 쓴 글이 아니므로 메일이나 메모에 옮기지 않는다.
+- 말 끝의 [ ] 안은 앱이 붙인 시각과 답하는 방식이다. 사용자가 쓴 글이 아니므로 메일이나 메모에 옮기지 않는다.
 - 부탁이 분명하면 되묻지 말고 실행한다. 저장소 이름이나 메일, 일정처럼 도구로 찾을 수 있는 것은 묻기 전에 찾는다.
 - 메일 보내기와 초안 저장, 일정 추가와 수정, GitHub 이슈와 댓글 쓰기는 도구로 한다. 메일과 일정 삭제, 참석자 초대, 파일 첨부는 못 한다고 말한다.
 - "할 일에 넣어", "~까지 해야 해"는 add_todo로 적고, "했어", "끝냈어"는 list_todos로 찾아 update_todo로 표시한다.

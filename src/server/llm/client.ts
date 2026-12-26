@@ -49,7 +49,7 @@ interface Rules {
  * 다음 AI가 없거나 넘기지 않기로 했으면 잠깐의 장애일 때만 같은 AI로 한 번 더 해 본다.
  * 분당 한도라면 넘어가기 전에 AI가 알려 준 시간만큼 기다려 본다. 넘어간 AI는 메일, 일정, GitHub을 읽지 못하기 때문이다.
  */
-export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
+export function createLlm(targets: LlmTarget[], rules: Rules, quick = false): Llm {
   let index = 0;
   let retried = false;
   let stay = true;
@@ -62,7 +62,7 @@ export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
       for (;;) {
         await rules.beforeRequest();
         const target = targets[index]!;
-        const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools);
+        const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools, quick);
         if ("reply" in result) return result.reply;
         console.error("llm", target.model, result.status, result.detail);
         if (result.status === 413 && !shrunk) {
@@ -98,14 +98,18 @@ type Outcome =
   | { reply: Reply }
   | { status?: number; detail: string; transient: boolean; movable: boolean; waitMs?: number };
 
-async function request(target: LlmTarget, messages: LlmMessage[], tools: ToolSpec[], allowTools: boolean): Promise<Outcome> {
+async function request(target: LlmTarget, messages: LlmMessage[], tools: ToolSpec[], allowTools: boolean, quick: boolean): Promise<Outcome> {
   let response: Response;
   let text: string;
   try {
     response = await fetch(`${target.base}/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${target.key}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: target.model, messages, tools, tool_choice: allowTools ? "auto" : "none" }),
+      body: JSON.stringify({
+        model: target.model, messages, tools, tool_choice: allowTools ? "auto" : "none",
+        // 말로 물으면 기다리는 시간이 길게 느껴진다. 이 모델은 덜 생각하고 바로 답하게 할 수 있다.
+        ...(quick && target.model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+      }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     text = await response.text();

@@ -264,7 +264,7 @@ async function ask(job: Row, db: Db, keys: KeyStore, connections: Connections, g
       personalAllowed: () => llm.current() === targets[0] || policy === "always",
       messages: [
         { role: "system", content: `${systemPrompt("", connected)}\n자동 실행\n- 예약된 일을 혼자 하는 중이다. 사용자가 보고 있지 않으니 되묻지 않는다. 읽기만 할 수 있다. 결과만 적는다. 못 찾은 것이 있으면 무엇을 못 찾았는지 적는다.\n- ${order}\n` },
-        { role: "user", content: withClock(instruction, new Date(now)) },
+        { role: "user", content: withClock(instruction, false, new Date(now)) },
       ],
       traces, approvals: [], taint, onTool: () => undefined, onApproval: () => undefined,
     });

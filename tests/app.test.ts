@@ -541,9 +541,9 @@ test("기기로 한 번 로그인하기 전에는 비밀번호가 열려 있고,
 });
 
 test("녹음을 글로 바꾸고, 소리가 아니거나 너무 크거나 키가 없으면 보내지 않는다", async () => {
-  const say = (audio: Blob, type = "audio/mp4") => h.call("POST", "/voice", audio, { "content-type": type });
+  const say = (audio: Blob, type = "audio/mp4") => h.call("POST", "/voice/awake", audio, { "content-type": type });
   const sound = new Blob([new Uint8Array(1000)]);
-  expect((await say(sound)).text).toBe('{"text":"내일 날씨 알려 줘"}');
+  expect((await say(sound)).text).toBe('{"text":"내일 날씨 알려 줘","called":false}');
   const file = h.state.heard!.get("file") as File;
   expect([file.name, file.size, h.state.heard!.get("language")]).toEqual(["voice.m4a", 1000, "ko"]);
   expect(await count("runs") + await count("messages")).toBe(0);
@@ -560,7 +560,8 @@ test("녹음을 글로 바꾸고, 소리가 아니거나 너무 크거나 키가
 });
 
 test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말은 돌려주지 않는다", async () => {
-  for (const [heard, text] of [["자비스, 내일 날씨 알려 줘", "내일 날씨 알려 줘"], ["자비스.", ""], ["헤이 자비스야 할 일 보여 줘", "할 일 보여 줘"], ["Jarvis, 뉴스", "뉴스"]] as const) {
+  for (const [heard, text] of [["자비스, 내일 날씨 알려 줘", "내일 날씨 알려 줘"], ["자비스.", ""], ["헤이 자비스야 할 일 보여 줘", "할 일 보여 줘"], ["Jarvis, 뉴스", "뉴스"],
+    ["밥 먹었어? 자비스, 불러 줘", "불러 줘"], ["아 맞다 자비스", ""]] as const) {
     expect(answerCall(heard, false), heard).toEqual({ text, called: true });
   }
   for (const heard of ["어제 자비스 영화 봤어", "자비스러운 마음", "시청해 주셔서 감사합니다", ""]) {
@@ -579,20 +580,31 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
 
   // 잡음을 "자비스"로 적었으면 부른 것으로 보지 않는다.
   h.state.speech = "자비스";
-  h.state.segments = [{ text: "자비스", no_speech_prob: 0.9, avg_logprob: -0.3 }];
+  h.state.segments = [{ text: "자비스", no_speech_prob: 0.9, avg_logprob: -1.2 }];
   expect((await hear("call")).text).toBe('{"text":"","called":false}');
+  // 짧게 부르면 확신이 낮게 나오기도 한다. 말소리이기만 하면 듣는다.
   h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -1.4 }];
-  expect((await hear("call")).text).toBe('{"text":"","called":false}');
+  expect((await hear("call")).text).toBe('{"text":"","called":true}');
   h.state.segments = [{ text: "자비스", no_speech_prob: 0.1, avg_logprob: -0.3 }, { text: " 뉴스", no_speech_prob: 0.1, avg_logprob: -0.3 }];
   expect((await hear("call")).text).toBe('{"text":"뉴스","called":true}');
 
   h.state.voiceBlocked = true;
   h.state.heard = null;
-  for (const path of ["/voice", "/voice/call", "/voice/awake"]) {
+  for (const path of ["/voice/call", "/voice/awake"]) {
     expect((await h.call("POST", path, new Blob([new Uint8Array(10)]), { "content-type": "audio/mp4" })).status, path).toBe(429);
   }
   expect(h.state.heard).toBeNull();
   h.state.voiceBlocked = false;
   h.cookies.clear();
   expect((await hear("call")).status).toBe(401);
+});
+
+test("말로 물으면 덜 생각하고 짧게 답하게 하고, 글로 물으면 그대로 둔다", async () => {
+  const last = () => h.state.llmRequests.at(-1)! as unknown as { reasoning_effort?: string; messages: { content: string }[] };
+  await h.call("POST", "/chat", { text: "내일 뭐 있어?", requestId: crypto.randomUUID(), spoken: true });
+  expect(last().reasoning_effort).toBe("low");
+  expect(last().messages.at(-1)!.content).toContain("소리로 읽어 준다");
+  await h.call("POST", "/chat", { text: "내일 뭐 있어?", requestId: crypto.randomUUID() });
+  expect(last().reasoning_effort).toBeUndefined();
+  expect(last().messages.at(-1)!.content).not.toContain("소리로 읽어 준다");
 });

@@ -39,7 +39,7 @@ async function alreadyDone(db: Db, chatId: string, since: string): Promise<strin
 export const DEFAULT_SETTINGS: Settings = { switch_ai: "public" };
 
 export async function answer(
-  deps: Deps, turn: { lease: TurnLease; retry: boolean }, emit: (event: ChatEvent) => void,
+  deps: Deps, turn: { lease: TurnLease; retry: boolean }, emit: (event: ChatEvent) => void, spoken = false,
 ): Promise<void> {
   const { db } = deps;
   const { lease } = turn;
@@ -65,7 +65,7 @@ export async function answer(
     taint.personal = recent.some((m) => m.meta.personal);
     const history: LlmMessage[] = recent
       .filter((m) => !m.meta.error && m.content)
-      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS)) : m.content.slice(0, HISTORY_CHARS) }));
+      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS), spoken) : m.content.slice(0, HISTORY_CHARS) }));
 
     let policy = DEFAULT_SETTINGS.switch_ai;
     const llm = createLlm(targets, {
@@ -77,7 +77,7 @@ export async function answer(
         policy = (row ?? DEFAULT_SETTINGS).switch_ai;
         return policy === "always" || (policy === "public" && !taint.personal);
       },
-    });
+    }, spoken);
     content = await runTurn({
       llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId,
       keepLease: () => lease.keep(),

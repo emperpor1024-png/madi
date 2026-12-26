@@ -3,11 +3,13 @@ import type { Message } from "../shared/types";
 import { api, ApiError } from "./api";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, prime, speak, spoken } from "./voice";
+import { canRecord, openEar, type Ear, myVoice, prime, saveVoice, speak, spoken, voices } from "./voice";
 
-const KEY = "madi-hands-free";
+const KEY = "madi-listening";
+const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
 /** 잠깐 못 듣게 되면 이만큼 쉬고 다시 듣는다. */
-const REST_MS = 10_000;
+const REST_MS = 5_000;
+const REOPEN_MS = 2_000;
 /** 이렇게만 말하면 말하는 화면을 닫는다. */
 const DONE = /^(그만|됐어|닫아|닫아 ?줘|고마워|끝)(요)?[.!]?$/;
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
@@ -31,8 +33,8 @@ const WORDS: Record<Phase, string> = {
 };
 
 /** 화면이 열려 있는 동안 "자비스"를 기다리고, 들은 일을 시키고, 답을 소리로 읽는다. */
-export function HandsFree({ working, last, onSay, onOff }: {
-  working: boolean; last?: Message; onSay(text: string): Promise<boolean>; onOff(problem?: string): void;
+export function HandsFree({ working, last, onSay }: {
+  working: boolean; last?: Message; onSay(text: string): Promise<boolean>;
 }) {
   const [phase, setPhase] = useState<Phase>("opening");
   /** 부르면 말하는 화면을 펼친다. */
@@ -48,8 +50,12 @@ export function HandsFree({ working, last, onSay, onOff }: {
   /** 말하는 화면을 닫으면 올라간다. 닫기 전에 시작한 일이 화면을 다시 펼치지 않게 한다. */
   const round = useRef(0);
   const gone = useRef(false);
-  const now = useRef({ onSay, onOff });
-  now.current = { onSay, onOff };
+  const now = useRef({ onSay });
+  now.current = { onSay };
+  /** 마이크나 키처럼 직접 풀어야 하는 문제 */
+  const [problem, setProblem] = useState("");
+  /** 올리면 마이크를 다시 연다. */
+  const [tries, setTries] = useState(0);
 
   const wait = (awake: boolean) => {
     if (gone.current) return;
@@ -73,7 +79,20 @@ export function HandsFree({ working, last, onSay, onOff }: {
     wait(false);
   };
 
+  const stop = (why: string) => {
+    round.current++;
+    waiting.current = false;
+    ear.current?.close();
+    ear.current = null;
+    setTalking(false);
+    setProblem(why);
+  };
+
   useEffect(() => {
+    gone.current = false;
+    let dead = false;
+    setProblem("");
+    setPhase("opening");
     let lock: { release(): Promise<void> } | undefined;
     let timer: ReturnType<typeof setInterval>;
     const start = async () => {
@@ -82,15 +101,16 @@ export function HandsFree({ working, last, onSay, onOff }: {
           onLevel: (level) => meter.current?.style.setProperty("--level", String(Math.min(1, level * 8))),
           onSpeech: () => { if (awakeUntil.current) awakeUntil.current = Date.now() + SPEAKING_MS; },
           onHeard: (audio) => void hear(audio),
-          onEnd: () => { if (!gone.current) now.current.onOff("마이크가 끊겼습니다. 다시 켜 주세요."); },
+          // 전화가 오거나 이어폰을 뺀 것이다. 스스로 다시 연다.
+          onEnd: () => { if (!dead) { stop("마이크가 끊겨 다시 여는 중입니다."); setTimeout(() => { if (!dead) setTries((n) => n + 1); }, REOPEN_MS); } },
         });
-        if (gone.current) return opened.close();
+        if (dead) return opened.close();
         ear.current = opened;
         wait(false);
         lock = await (navigator as { wakeLock?: { request(type: "screen"): Promise<typeof lock> } }).wakeLock?.request("screen").catch(() => undefined);
-        if (gone.current) void lock?.release();
+        if (dead) void lock?.release();
       } catch (e) {
-        if (!gone.current) now.current.onOff(messageOf(e));
+        if (!dead) stop(messageOf(e));
       }
     };
     void start();
@@ -105,18 +125,21 @@ export function HandsFree({ working, last, onSay, onOff }: {
     const touch = () => { ear.current?.resume(); prime(); };
     addEventListener("pointerdown", touch);
     return () => {
-      gone.current = true;
+      gone.current = dead = true;
       clearInterval(timer);
       removeEventListener("pointerdown", touch);
       ear.current?.close();
+      ear.current = null;
       speechSynthesis?.cancel();
       void lock?.release();
     };
-  }, []);
+  }, [tries]);
 
   async function hear(audio: Blob) {
     const awake = awakeUntil.current > 0;
     const mine = round.current;
+    // 글로 바꾸는 동안 시간이 다 돼 화면이 접히지 않게 한다.
+    awakeUntil.current = 0;
     ear.current?.open(false);
     if (awake) setPhase("writing");
     try {
@@ -129,7 +152,6 @@ export function HandsFree({ working, last, onSay, onOff }: {
       setTalking(true);
       if (!text) return void (await say("네"));
       setPhase("thinking");
-      awakeUntil.current = 0;
       waiting.current = true;
       if (!(await now.current.onSay(text)) && !gone.current && mine === round.current) {
         waiting.current = false;
@@ -138,7 +160,7 @@ export function HandsFree({ working, last, onSay, onOff }: {
     } catch (e) {
       if (gone.current || mine !== round.current) return;
       // 잠깐 끊기거나 1분 한도에 걸린 것이면 계속 듣는다. 키가 없는 것처럼 다시 해도 안 되는 일이면 끈다.
-      if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500 && e.status !== 429)) return now.current.onOff(messageOf(e));
+      if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500 && e.status !== 429)) return stop(messageOf(e));
       setPhase("resting");
       setTalking(false);
       setTimeout(() => { if (mine === round.current) wait(false); }, REST_MS);
@@ -176,14 +198,22 @@ export function HandsFree({ working, last, onSay, onOff }: {
   return (
     <div class="hands-free" role="status">
       <span class="meter" ref={meter} aria-hidden="true" />
-      <p>{WORDS[phase]}</p>
-      <button class="plain" onClick={() => onOff()}>끄기</button>
+      <p>{problem || WORDS[phase]}</p>
+      {problem && <button class="plain" onClick={() => setTries((n) => n + 1)}>다시 듣기</button>}
     </div>
   );
 }
 
 export function HandsFreeSetting() {
   const [on, setOn] = useState(handsFree.saved());
+  const [list, setList] = useState(voices);
+  const [mine, setMine] = useState(myVoice()?.voiceURI ?? "");
+  // 목소리 목록은 조금 늦게 오는 브라우저가 있다.
+  useEffect(() => {
+    const load = () => { setList(voices()); setMine(myVoice()?.voiceURI ?? ""); };
+    window.speechSynthesis?.addEventListener?.("voiceschanged", load);
+    return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", load);
+  }, []);
   return (
     <section class="provider">
       <div class="head">
@@ -192,6 +222,14 @@ export function HandsFreeSetting() {
         {canRecord && <button class="plain" onClick={() => { handsFree.save(!on); setOn(!on); }}>{on ? "끄기" : "켜기"}</button>}
       </div>
       <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
+      {list.length > 0 && (
+        <div class="head">
+          <label>목소리 <select value={mine} onChange={(e) => { saveVoice(e.currentTarget.value); setMine(e.currentTarget.value); void speak(SAMPLE); }}>
+            {list.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+          </select></label>
+          <button class="plain" onClick={() => void speak(SAMPLE)}>들어 보기</button>
+        </div>
+      )}
     </section>
   );
 }

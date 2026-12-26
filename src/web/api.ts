@@ -42,7 +42,6 @@ export const api = {
   removePasskey: (id: string) => json<PasskeyState>("DELETE", `/passkeys/${id}`),
   logout: () => json("POST", "/logout"),
   logoutOthers: () => json("POST", "/logout/others"),
-  voice: (audio: Blob) => json<{ text: string }>("POST", "/voice", audio),
   hear: (audio: Blob, awake: boolean) => json<{ text: string; called: boolean }>("POST", `/voice/${awake ? "awake" : "call"}`, audio),
   chats: () => json<Chat[]>("GET", "/chats"),
   chat: (id: string) => json<{ working: boolean; messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
@@ -78,7 +77,7 @@ export const api = {
   saveSettings: (settings: Settings) => json<Settings>("PUT", "/settings", settings),
 
   /** text가 없으면 마지막 말을 다시 처리한다. */
-  async send(input: { chatId?: string; text?: string; requestId?: string }, onEvent: (event: ChatEvent) => void) {
+  async send(input: { chatId?: string; text?: string; requestId?: string; spoken?: boolean }, onEvent: (event: ChatEvent) => void) {
     const response = await request("POST", "/chat", input);
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";

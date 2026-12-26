@@ -8,16 +8,18 @@ const HEARS = [["groq", "whisper-large-v3-turbo"], ["openai", "gpt-4o-mini-trans
 /** 형식은 파일 이름의 끝으로 알아본다. */
 const TYPES: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg", "audio/wav": "wav" };
 
-/** 받아쓰기가 "자비스"를 적는 여러 모습. 말의 맨 앞에 있을 때만 부른 것으로 본다. */
-const CALL = /^[\s"'.,!?~]*(?:(?:헤이|하이|저기|야)[\s,]*)?(?:[자쟈차저][비피][스쓰수즈시]|jarvis)(?:야|아|님|씨)?(?![가-힣])[\s"'.,!?~]*/i;
+/** 받아쓰기가 "자비스"를 적는 여러 모습 */
+const CALL = /(?:(?:헤이|하이|저기|야)[\s,]*)?(?:[자쟈차저짜][비피][스쓰수즈시]|제이비스|jarvis|javis)(?:야|아|님|씨)?(?![가-힣a-z])[\s"'.,!?~]*/gi;
 
 /** 받아쓰기가 잡음을 듣고 지어내는 말. 시킨 것으로 보지 않는다. */
 const NOISE = /^(시청해 ?주셔서 감사합니다|구독과 좋아요.*|.*뉴스 .{2,4}입니다|감사합니다)[.!\s]*$/;
 
 /** 부른 말을 떼어 낸다. 부르지 않았으면 들은 말을 돌려주지 않는다. */
 export function answerCall(heard: string, awake: boolean): { text: string; called: boolean } {
-  const call = heard.match(CALL);
-  return { text: call ? heard.slice(call[0].length).trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
+  // 다른 말에 이어 불러도 알아듣는다. 문장 가운데 나온 것은 부른 것이 아니라 그 이야기를 하는 것이다.
+  const call = [...heard.matchAll(CALL)].findLast(({ 0: name, index }) =>
+    !/[^\s"']/.test(heard.slice(0, index)) || /[.,!?~…]\s*$/.test(heard.slice(0, index)) || (/\s$/.test(heard.slice(0, index)) && index + name.length === heard.length));
+  return { text: call ? heard.slice(call.index + call[0].length).trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
 }
 
 interface Heard {
@@ -25,14 +27,14 @@ interface Heard {
   segments?: { text: string; no_speech_prob?: number; avg_logprob?: number }[];
 }
 
-/** 말소리가 아닌 듯하거나 자신 없이 적은 토막은 버린다. 잡음을 "자비스"로 적는 일을 막는다. */
+/** 말소리가 아닌 듯한 데다 자신 없이 적은 토막은 버린다. 짧게 부른 말은 확신이 낮게 나오기도 해 둘 다일 때만 버린다. 잡음을 "자비스"로 적는 일을 막는다. */
 function certain({ text, segments }: Heard): string {
-  const kept = segments?.filter((s) => (s.no_speech_prob ?? 0) < 0.6 && (s.avg_logprob ?? 0) > -1).map((s) => s.text).join("");
+  const kept = segments?.filter((s) => (s.no_speech_prob ?? 0) < 0.6 || (s.avg_logprob ?? 0) > -0.7).map((s) => s.text).join("");
   return (kept ?? text ?? "").trim();
 }
 
 /** 녹음을 글로 바꾼다. 실패해도 다른 업체로 넘기지 않는다. 녹음은 어디에도 남기지 않는다. */
-export async function transcribe(keys: KeyStore, request: Request, calling = false): Promise<string> {
+export async function transcribe(keys: KeyStore, request: Request): Promise<string> {
   const type = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ending = TYPES[type];
   if (!ending) throw new UserError("이 브라우저의 녹음은 글로 바꿀 수 없습니다.");
@@ -50,14 +52,12 @@ export async function transcribe(keys: KeyStore, request: Request, calling = fal
     // 확신을 알려 주는 형식은 Whisper만 된다.
     form.set("response_format", id === "groq" ? "verbose_json" : "json");
     // 드문 이름을 알아듣게 미리 알려 준다. 시키는 말을 함께 적으면 잡음을 그 말로 적는 일이 있어 이름만 적는다.
-    if (calling) form.set("prompt", "자비스");
+    form.set("prompt", "자비스");
     const response = await fetch(`${provider(id)!.base}/audio/transcriptions`, {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
     if (response?.ok) {
       const text = certain((await response.json()) as Heard);
-      if (!text && calling) return "";
-      if (!text) throw new UserError("말을 알아듣지 못했습니다. 다시 말해 주세요.");
       return text.slice(0, 8000);
     }
     console.warn("voice", id, response?.status);

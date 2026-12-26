@@ -5,7 +5,7 @@ import { ApprovalCard } from "./approval";
 import { HandsFree, handsFree } from "./hands-free";
 import { Markdown } from "./markdown";
 import { Icon, messageOf } from "./ui";
-import { canRecord, record, type Recording } from "./voice";
+import { canRecord } from "./voice";
 
 const POLL_MS = 3_000;
 
@@ -22,8 +22,8 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
   /** 이 화면과 연결이 끊겼지만 서버가 아직 처리하고 있는지 */
   const [away, setAway] = useState(false);
   const [error, setError] = useState("");
-  // 주소로 켠 것은 이 화면을 떠나면 꺼진다. 남이 만든 링크가 늘 듣게 만들지는 못한다.
-  const [hands, setHands] = useState(handsFree.saved() || (listen && canRecord));
+  // 꺼 두었어도 듣기 주소로 열면 그 화면에서만 듣는다.
+  const hands = canRecord && (listen || handsFree.saved());
   const [visible, setVisible] = useState(document.visibilityState === "visible");
   // 새 대화가 만들어지면 주소가 바뀐다. 그때 이미 화면에 있는 내용을 다시 불러오지 않는다.
   const shown = useRef<string | undefined>(undefined);
@@ -75,21 +75,15 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
 
   // 화면이 가려지면 마이크를 놓는다.
   useEffect(() => {
-    const change = () => {
-      const seen = document.visibilityState === "visible";
-      setVisible(seen);
-      // 전화가 와서 마이크가 끊겼어도 돌아오면 다시 듣는다.
-      if (seen && handsFree.saved()) setHands(true);
-    };
+    const change = () => setVisible(document.visibilityState === "visible");
     document.addEventListener("visibilitychange", change);
     return () => document.removeEventListener("visibilitychange", change);
   }, []);
-  useEffect(() => { if (listen && canRecord) setHands(true); }, [listen]);
 
   useLayoutEffect(() => end.current?.scrollIntoView({ block: "end" }), [messages, approvals, working]);
 
   /** 보내지 못했으면 false. 입력한 글은 입력창에 그대로 둔다. */
-  async function send(text?: string): Promise<boolean> {
+  async function send(text?: string, spoken = false): Promise<boolean> {
     setError("");
     setWorking("생각하는 중");
     if (text) {
@@ -121,7 +115,7 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
       else setMessages((list) => [...list, event.message]);
     };
     try {
-      await api.send({ chatId: current, text, requestId }, onEvent);
+      await api.send({ chatId: current, text, requestId, spoken }, onEvent);
     } catch (e) {
       if (!accepted && shown.current === current) {
         setError(messageOf(e));
@@ -190,14 +184,8 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
         {error && <p class="error" role="alert">{error}</p>}
         <div ref={end} class="end" />
       </main>
-      {hands && visible && (
-        <HandsFree working={!!working} last={last} onSay={send} onOff={(problem) => {
-          setHands(false);
-          if (problem) setError(problem);
-          else handsFree.save(false);
-        }} />
-      )}
-      <Composer busy={!!working} mic={!hands} onSend={send} />
+      {hands && visible && <HandsFree working={!!working} last={last} onSay={(text) => send(text, true)} />}
+      <Composer busy={!!working} onSend={send} />
     </>
   );
 }
@@ -222,72 +210,25 @@ function Trace({ message }: { message: Message }) {
   );
 }
 
-function Composer({ busy, mic, onSend }: { busy: boolean; mic: boolean; onSend(text: string): Promise<boolean> }) {
+function Composer({ busy, onSend }: { busy: boolean; onSend(text: string): Promise<boolean> }) {
   const [text, setText] = useState("");
-  const [voice, setVoice] = useState<"off" | "listening" | "writing">("off");
-  const [problem, setProblem] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
-  const meter = useRef<HTMLSpanElement>(null);
-  const recording = useRef<Recording | null>(null);
-  const gone = useRef(false);
 
   useLayoutEffect(() => {
-    const el = field.current;
-    if (!el) return;
+    const el = field.current!;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-  }, [text, voice]);
+  }, [text]);
 
-  // 화면을 떠나면 듣지 않는다.
-  useEffect(() => () => { gone.current = true; recording.current?.cancel(); }, []);
-
-  async function deliver(sent: string) {
+  async function submit() {
+    const sent = text.trim();
+    if (!sent || busy) return;
     setText("");
     if (!(await onSend(sent))) setText((now) => now || sent);
   }
 
-  async function submit() {
-    const sent = text.trim();
-    if (sent && !busy) await deliver(sent);
-  }
-
-  async function hear() {
-    if (recording.current || busy) return;
-    setProblem("");
-    setVoice("listening");
-    try {
-      const now = recording.current = await record((level) => { meter.current?.style.setProperty("--level", String(Math.min(1, level * 8))); });
-      if (gone.current) return now.cancel();
-      const audio = await now.done;
-      if (!audio) return;
-      setVoice("writing");
-      const heard = (await api.voice(audio)).text;
-      if (!gone.current) void deliver(heard);
-    } catch (e) {
-      setProblem(messageOf(e));
-    } finally {
-      recording.current = null;
-      setVoice("off");
-    }
-  }
-
-  if (voice !== "off") {
-    return (
-      <div class="composer hearing" role="status">
-        <span class="meter" ref={meter} aria-hidden="true" />
-        <p>{voice === "listening" ? "듣고 있습니다" : "글로 바꾸는 중"}</p>
-        {voice === "listening" && (
-          <>
-            <button class="plain" onClick={() => recording.current?.cancel()}>취소</button>
-            <button class="primary" onClick={() => recording.current?.finish()}>다 말했음</button>
-          </>
-        )}
-      </div>
-    );
-  }
   return (
     <form class="composer" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      {problem && <p class="error" role="alert">{problem}</p>}
       <textarea
         ref={field} rows={1} maxLength={8000} value={text} placeholder="시킬 일을 적어 주세요" aria-label="시킬 일"
         onInput={(e) => setText(e.currentTarget.value)}
@@ -299,9 +240,7 @@ function Composer({ busy, mic, onSend }: { busy: boolean; mic: boolean; onSend(t
           }
         }}
       />
-      {mic && canRecord && !text.trim()
-        ? <button type="button" class="send" disabled={busy} aria-label="말로 시키기" onClick={() => void hear()}><Icon d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></button>
-        : <button class="send" disabled={busy || !text.trim()} aria-label="보내기"><Icon d="M12 19V5M6 11l6-6 6 6" /></button>}
+      <button class="send" disabled={busy || !text.trim()} aria-label="보내기"><Icon d="M12 19V5M6 11l6-6 6 6" /></button>
     </form>
   );
 }

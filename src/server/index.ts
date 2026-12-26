@@ -177,7 +177,7 @@ app.get("/chats/:id", async (c) => {
 app.post("/chat", async (c) => {
   const input = await body(c, z.object({
     chatId: z.uuid().optional(), text: z.string().trim().min(1).max(8000).optional(),
-    requestId: z.uuid().optional(),
+    requestId: z.uuid().optional(), spoken: z.boolean().optional(),
   }));
   const deps = services(c);
   const turn = await openTurn(deps.db, input);
@@ -189,7 +189,7 @@ app.post("/chat", async (c) => {
   const emit = (event: ChatEvent) => void writer.write(encoder.encode(`${JSON.stringify(event)}\n`)).catch(() => undefined);
   emit({ t: "chat", id: turn.chatId });
   c.executionCtx.waitUntil(
-    (turn.lease ? answer(deps, turn, emit) : Promise.resolve()).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
+    (turn.lease ? answer(deps, turn, emit, input.spoken) : Promise.resolve()).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
   );
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
 });
@@ -201,11 +201,9 @@ app.use("/voice/*", async (c, next) => {
   await next();
 });
 
-app.post("/voice", async (c) => c.json({ text: await transcribe(services(c).keys, c.req.raw) }));
-
 // 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.
 app.post("/voice/:mode{call|awake}", async (c) =>
-  c.json(answerCall(await transcribe(services(c).keys, c.req.raw, true), c.req.param("mode") === "awake")));
+  c.json(answerCall(await transcribe(services(c).keys, c.req.raw), c.req.param("mode") === "awake")));
 
 app.post("/approvals/:id/approve", async (c) => {
   const { db, gate } = services(c);
