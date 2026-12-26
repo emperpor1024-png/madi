@@ -171,8 +171,8 @@ export const pitch = {
   save: (value: number) => localStorage.setItem(pitchKey(), String(value)),
 };
 
-/** 문장 사이에 쉬는 시간. 목소리마다 끝에 조금 쉬는 것과 합쳐 0.5초쯤 된다. */
-const BREATH_MS = 250;
+/** 문장 사이에 쉬는 시간. 목소리마다 끝에 조금 쉬는 것과 합쳐 0.3~0.5초쯤 된다. */
+const BREATH_MS = 150;
 let speaking = 0;
 
 /** 읽던 것을 멈춘다. */
