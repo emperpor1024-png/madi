@@ -326,9 +326,14 @@ app.delete("/push", async (c) => {
   return c.json({ ok: true });
 });
 
-// 신호를 받은 기기가 보여 줄 내용을 가져간다.
-app.post("/alerts/take", async (c) =>
-  c.json(await services(c).push.take((await body(c, Endpoint)).endpoint)));
+// 신호를 받은 기기가 보여 줄 내용을 가져가고, 화면에 띄운 뒤에 알려 온다.
+app.post("/alerts/waiting", async (c) => c.json(await services(c).push.waiting((await body(c, Endpoint)).endpoint)));
+
+app.post("/alerts/shown", async (c) => {
+  const { endpoint, id } = await body(c, Endpoint.extend({ id: z.number().int().positive() }));
+  await services(c).push.shown(endpoint, id);
+  return c.json({ ok: true });
+});
 
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));
 

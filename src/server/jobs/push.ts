@@ -68,9 +68,17 @@ export class Push {
     return sent.filter(Boolean).length;
   }
 
-  /** 이 기기가 아직 보여 주지 않은 알림을 가져간다. */
-  take(endpoint: string): Promise<{ id: number; title: string; body: string; chat_id: string | null }[]> {
-    return this.server.rpc("take_alerts", { p_user: this.userId, p_endpoint: endpoint });
+  /** 이 기기가 아직 띄우지 않은 알림을 오래된 것부터 준다. 띄웠다고 알려 올 때까지는 다시 불러도 같은 것을 준다. */
+  async waiting(endpoint: string): Promise<{ id: number; title: string; body: string; chat_id: string | null }[]> {
+    const mine = { user_id: `eq.${this.userId}` };
+    const [device] = await this.server.select<{ last_alert: number }>("push_subscriptions", { select: "last_alert", endpoint: `eq.${endpoint}`, ...mine });
+    if (!device) return [];
+    return this.server.select("alerts", { select: "id,title,body,chat_id", ...mine, id: `gt.${device.last_alert}`, order: "id.asc", limit: 5 });
+  }
+
+  async shown(endpoint: string, id: number): Promise<void> {
+    await this.server.update("push_subscriptions",
+      { endpoint: `eq.${endpoint}`, user_id: `eq.${this.userId}`, last_alert: `lt.${id}` }, { last_alert: id });
   }
 
   private async key(): Promise<Key | undefined> {

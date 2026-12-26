@@ -42,7 +42,14 @@ async function add(args: object) {
 // 흉내 낸 데이터 API는 시각을 1000분의 1초까지만 돌려준다.
 const due = () => h.pool.query("update jobs set next_run_at = date_trunc('second', now()) - interval '1 second'");
 const job = async () => (await h.pool.query("select * from jobs")).rows[0];
-const take = (endpoint: string) => h.json("POST", "/alerts/take", { endpoint });
+type Alert = { id: number; body: string };
+const waiting = (endpoint: string): Promise<Alert[]> => h.json("POST", "/alerts/waiting", { endpoint });
+/** 기기가 알림을 가져가 모두 띄웠다고 알린다. */
+async function take(endpoint: string) {
+  const list = await waiting(endpoint);
+  if (list.length) await h.json("POST", "/alerts/shown", { endpoint, id: list.at(-1)!.id });
+  return list;
+}
 const jobMessages = async () => (await h.pool.query("select m.* from messages m join jobs j on j.chat_id = m.chat_id order by m.id")).rows;
 
 test("다음 시각은 서울 시각으로 정한다", () => {
@@ -334,7 +341,22 @@ test("두 기기가 저마다 알림 내용을 받고, 켜기 전의 알림은 �
   await due();
   await h.tick();
   const both = await Promise.all([take(DEVICE), take(second)]);
-  expect(both.map((list) => list.map((a: { body: string }) => a.body))).toEqual([["약 드세요"], ["약 드세요"]]);
+  expect(both.map((list) => list.map((a) => a.body))).toEqual([["약 드세요"], ["약 드세요"]]);
   expect(await take("https://web.push.apple.com/unknown")).toEqual([]);
   await h.call("DELETE", "/push", { endpoint: second });
+});
+
+test("알림이 여섯 개 넘게 밀려도 순서대로 모두 오고, 띄우지 못했으면 다시 온다", async () => {
+  await h.call("POST", "/push", { endpoint: DEVICE });
+  await take(DEVICE);
+  await h.pool.query("insert into alerts (user_id, title, body) select $1, 't', n::text from generate_series(11, 17) n order by n", [OWNER.id]);
+  const bodies = (list: Alert[]) => list.map((a) => a.body);
+  // 가져가기만 하고 띄웠다고 알리지 않았다.
+  expect(bodies(await waiting(DEVICE))).toEqual(["11", "12", "13", "14", "15"]);
+  expect(bodies(await take(DEVICE))).toEqual(["11", "12", "13", "14", "15"]);
+  const rest = await take(DEVICE);
+  expect(bodies(rest)).toEqual(["16", "17"]);
+  // 늦게 온 예전 신호가 커서를 되돌리지 않는다.
+  await h.json("POST", "/alerts/shown", { endpoint: DEVICE, id: rest[0]!.id - 1 });
+  expect(await waiting(DEVICE)).toEqual([]);
 });

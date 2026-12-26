@@ -41,14 +41,27 @@ async function asset(request) {
 self.addEventListener("push", (event) => event.waitUntil(showAlerts()));
 
 async function showAlerts() {
-  const device = await self.registration.pushManager.getSubscription();
-  const alerts = await fetch("/api/alerts/take", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: device?.endpoint ?? "" }),
-  }).then((response) => (response.ok ? response.json() : []), () => []);
+  const endpoint = (await self.registration.pushManager.getSubscription())?.endpoint ?? "";
+  const post = (path, body) => fetch(`/api/alerts/${path}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint, ...body }),
+  });
+  let count = 0;
+  try {
+    // 오래된 것부터 다섯 개씩 온다. 띄운 뒤에야 띄웠다고 알리므로, 도중에 꺼지면 다음 신호 때 다시 온다. 번호가 같으면 겹쳐 뜨지 않는다.
+    for (let round = 0; round < 4; round++) {
+      const alerts = await post("waiting").then((response) => (response.ok ? response.json() : []));
+      if (!alerts.length) break;
+      for (const { id, title, body, chat_id } of alerts) {
+        await self.registration.showNotification(title, { body, tag: String(id), icon: "/icon-192.png", data: chat_id ? `/#/c/${chat_id}` : "/" });
+        count++;
+      }
+      if (!(await post("shown", { id: alerts.at(-1).id })).ok) break;
+    }
+  } catch (error) {
+    console.error("alerts", error);
+  }
   // 신호를 받고 아무것도 보여 주지 않으면 iPhone이 알림을 끊는다.
-  if (!alerts.length) return self.registration.showNotification("마디", { body: "새 소식이 있습니다.", tag: "madi", data: "/" });
-  await Promise.all(alerts.map(({ id, title, body, chat_id }) =>
-    self.registration.showNotification(title, { body, tag: String(id), icon: "/icon-192.png", data: chat_id ? `/#/c/${chat_id}` : "/" })));
+  if (!count) await self.registration.showNotification("마디", { body: "새 소식이 있습니다.", tag: "madi", data: "/" });
 }
 
 self.addEventListener("notificationclick", (event) => {

@@ -6,6 +6,8 @@ import pg from "pg";
 
 // PostgREST처럼 날짜를 글자 그대로 돌려준다.
 pg.types.setTypeParser(1082, (value) => value);
+// bigint도 PostgREST처럼 숫자로 돌려준다.
+pg.types.setTypeParser(20, Number);
 
 const BIN = process.env.PG_BIN ?? "/usr/lib/postgresql/16/bin";
 
