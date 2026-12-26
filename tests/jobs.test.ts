@@ -478,3 +478,19 @@ test("일정을 먼저 읽어 웹 검색이 막히면, 읽은 것을 버리고 �
   expect(message.meta.tools.map((t: { tool: string; ok: boolean }) => [t.tool, t.ok])).toEqual([["web_search", true], ["read_mail", true]]);
   h.state.llm = () => ({ content: "네." });
 });
+
+test("같은 1초에 서른 건이 넘게 바뀌어도 쪽 경계에서 빠지지 않는다", async () => {
+  await add({ repeat: "interval", what: "github_changes", title: "앱", repo: "me/app" });
+  const second = Math.floor(Date.now() / 1000) * 1000;
+  // 먼저 바뀐 10건 뒤에 같은 1초의 35건이 이어진다.
+  h.services.issues = Array.from({ length: 45 }, (_, i) => ({
+    number: i + 1, title: "x", state: "open", html_url: "https://github.com/x", updated_at: new Date(second + Math.min(i - 10, 0) * 1000).toISOString().replace(/\.\d+/, ""),
+  }));
+  await h.pool.query("update jobs set checked_until = now() - interval '1 minute'");
+  for (let i = 0; i < 4; i++) {
+    await due();
+    await h.tick();
+  }
+  const numbers = (await jobMessages()).flatMap((m) => m.content.split("\n")).map((l) => Number(l.match(/#(\d+)/)![1]));
+  expect(numbers.sort((a, b) => a - b)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1));
+});

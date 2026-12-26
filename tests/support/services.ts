@@ -146,7 +146,7 @@ export function fakeServices() {
     if (state.issues && url.pathname === "/repos/me/app/issues") {
       const since = Date.parse(url.searchParams.get("since")!);
       return Response.json(state.issues.filter((i) => Date.parse(i.updated_at) >= since)
-        .sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at)).slice(0, Number(url.searchParams.get("per_page"))));
+        .sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at)).slice((Number(url.searchParams.get("page") ?? 1) - 1) * 30, Number(url.searchParams.get("page") ?? 1) * 30));
     }
     const routes: Record<string, unknown> = {
       "/user": { login: "me-gh" },

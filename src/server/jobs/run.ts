@@ -26,6 +26,7 @@ const OVERLAP_MS = 60 * 60_000;
 const MAIL_BATCH = 25;
 const MAIL_PAGES = 5;
 const ISSUE_PAGE = 30;
+const ISSUE_PAGES = 5;
 const NO_CHANGE = "변동 없음";
 /** 답 전체가 변동이 없다는 말일 때만 맞는다. "변동 없으나 …"처럼 뒤에 다른 말이 붙으면 알린다. */
 const UNCHANGED = /^(확인(했습니다|완료|결과))?(지난번과비교해|지난번과|이전과)?(변동|변화)(사항)?(이|은)?(없음|없습니다|없어요)$/;
@@ -162,14 +163,29 @@ async function newMail(job: Row, ctx: ToolContext, now: number): Promise<Result>
   };
 }
 
+interface Changed {
+  number: number;
+  title: string;
+  updated_at: string;
+  html_url: string;
+  pull_request?: object;
+  state: string;
+}
+
 async function newIssues(job: Row, ctx: ToolContext, now: number): Promise<Result> {
   const { token } = await ctx.access("github");
   // 오래된 변동부터 한 쪽씩 읽는다. 쪽이 가득 찼으면 마지막 것의 시각까지만 봤다고 적고 곧바로 잇는다.
-  const { data } = await githubGet<{ number: number; title: string; updated_at: string; html_url: string; pull_request?: object; state: string }[]>(
-    token, `/repos/${job.detail}/issues?state=all&sort=updated&direction=asc&per_page=${ISSUE_PAGE}&since=${new Date(job.checked_until).toISOString()}`);
+  const search = `/repos/${job.detail}/issues?state=all&sort=updated&direction=asc&per_page=${ISSUE_PAGE}&since=${new Date(job.checked_until).toISOString()}`;
+  const data: Changed[] = [];
+  for (let page = 1; page <= ISSUE_PAGES; page++) {
+    const { data: more } = await githubGet<Changed[]>(token, `${search}&page=${page}`);
+    data.push(...more);
+    // 한 쪽이 모두 같은 1초의 변동이면 시각으로는 이어 갈 수 없어 다음 쪽까지 읽는다.
+    if (more.length < ISSUE_PAGE || more[0]!.updated_at !== more.at(-1)!.updated_at) break;
+  }
   const key = (i: { number: number; updated_at: string }) => `${i.number}:${i.updated_at}`;
   const fresh = data.filter((i) => !job.state.seen?.includes(key(i)));
-  const again = data.length === ISSUE_PAGE;
+  const again = data.length > 0 && data.length % ISSUE_PAGE === 0;
   const last = Date.parse(data.at(-1)?.updated_at ?? "");
   const rest = {
     state: { seen: data.map(key) }, again,
