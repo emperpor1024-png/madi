@@ -62,18 +62,22 @@ export type Opened =
 export async function openTurn(
   db: Db, input: { chatId?: string; text?: string; requestId?: string },
 ): Promise<Opened> {
-  if (input.text && input.requestId) {
-    const [sent] = await db.select<{ chat_id: string }>("messages", {
-      select: "chat_id", request_id: `eq.${input.requestId}`,
-    });
-    if (sent) return { chatId: sent.chat_id, lease: null };
-  }
+  const sent = input.text && (await findSent(db, input.requestId));
+  if (sent) return { chatId: sent, lease: null };
 
   const { chatId, text } = input;
   if (!chatId) {
     if (!text) throw new UserError("보낼 내용이 없습니다.");
     const lease = await TurnLease.start(db, text.split("\n")[0]!.slice(0, 60));
-    await saveWords(db, lease, text, input.requestId);
+    try {
+      await saveWords(db, lease, text, input.requestId);
+    } catch (error) {
+      // 같은 말이 동시에 두 번 오면 하나만 저장된다. 진 쪽은 빈 대화를 치우고 이긴 쪽을 알려 준다.
+      await db.delete("chats", { id: `eq.${lease.chatId}` });
+      const winner = await findSent(db, input.requestId);
+      if (winner) return { chatId: winner, lease: null };
+      throw error;
+    }
     return { chatId: lease.chatId, lease, retry: false };
   }
 
@@ -91,6 +95,12 @@ export async function openTurn(
     throw new UserError("이미 답한 말입니다.", 409);
   }
   return { chatId, lease, retry: true };
+}
+
+async function findSent(db: Db, requestId?: string): Promise<string | undefined> {
+  if (!requestId) return undefined;
+  const [sent] = await db.select<{ chat_id: string }>("messages", { select: "chat_id", request_id: `eq.${requestId}` });
+  return sent?.chat_id;
 }
 
 async function saveWords(db: Db, lease: TurnLease, content: string, requestId?: string) {

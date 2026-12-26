@@ -1,5 +1,6 @@
 import app from "../../src/server/index";
 import type { Env } from "../../src/server/lib/env";
+import { fakeServices } from "./services";
 import { startPostgres } from "./postgres";
 import { fakeSupabase, PUBLISHABLE, SECRET, URL_BASE } from "./supabase";
 
@@ -8,7 +9,7 @@ export const OWNER = { id: "11111111-1111-4111-8111-111111111111", email: "me@ex
 export const LLM_KEY = "test-llm-key-123456";
 export const SEARCH_KEY = "tvly-test-key-123456";
 
-export type LlmRequest = { model: string; tool_choice: string; messages: { role: string; content: string; tool_calls?: unknown }[] };
+export type LlmRequest = { model: string; tool_choice: string; tools: { function: { name: string } }[]; messages: { role: string; content: string; tool_calls?: unknown }[] };
 type LlmReply = { content?: string; calls?: [name: string, args: object][] } | Response;
 
 /** 서버 전체를 실제 DB에 붙여 띄운다. 바깥 서비스(AI, 검색)만 흉내 낸다. */
@@ -16,7 +17,9 @@ export async function startHarness() {
   const postgres = await startPostgres();
   await postgres.pool.query("insert into auth.users values ($1, $2)", [OWNER.id, OWNER.email]);
   const supabase = await fakeSupabase(postgres.pool, OWNER);
+  const services = fakeServices();
   const env: Env = {
+    GOOGLE_CLIENT_ID: "google-id", GOOGLE_CLIENT_SECRET: "google-secret",
     SUPABASE_URL: URL_BASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE, SUPABASE_SECRET_KEY: SECRET,
     LOGIN_LIMIT: { limit: async () => ({ success: !state.loginBlocked }) },
     MASTER_KEY: btoa("0123456789abcdef0123456789abcdef"),
@@ -27,6 +30,8 @@ export async function startHarness() {
     outbound: 0,
     keyCheckStatus: 200,
     loginBlocked: false,
+    /** DB 요청을 일부러 실패시킨다. */
+    breakDb: (_: { method: string; table: string; body: string }) => false,
   };
   const realFetch = globalThis.fetch;
 
@@ -35,7 +40,13 @@ export async function startHarness() {
     const url = new URL(request.url);
     if (url.hostname === "localhost" || url.hostname === "127.0.0.1") return realFetch(input, init);
     state.outbound++;
-    if (request.url.startsWith(URL_BASE)) return supabase.handle(request);
+    if (request.url.startsWith(URL_BASE)) {
+      const table = url.pathname.split("/").at(-1)!;
+      if (state.breakDb({ method: request.method, table, body: await request.clone().text() })) return new Response("down", { status: 503 });
+      return supabase.handle(request);
+    }
+    const outside = services.handle(request);
+    if (outside) return outside;
     const key = request.headers.get("authorization")?.replace("Bearer ", "");
     if (url.hostname === "api.tavily.com") {
       if (key !== SEARCH_KEY) return new Response("no", { status: 401 });
@@ -84,7 +95,7 @@ export async function startHarness() {
   }
 
   return {
-    env, state, cookies, supabase, pool: postgres.pool, call,
+    env, state, services: services.state, cookies, supabase, pool: postgres.pool, call,
     json: async (method: string, path: string, body?: object) => JSON.parse((await call(method, path, body)).text),
     async say(text: string, chatId?: string, requestId?: string) {
       const { text: lines } = await call("POST", "/chat", { text, chatId, requestId });

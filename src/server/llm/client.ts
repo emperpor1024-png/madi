@@ -33,27 +33,36 @@ export interface Llm {
 
 const TIMEOUT_MS = 40_000;
 
+interface Rules {
+  /** 요청할 때마다 먼저 부른다. */
+  beforeRequest(): Promise<void>;
+  /** 대화 내용을 다른 AI로 보내도 되는지 */
+  maySwitch(): Promise<boolean>;
+}
+
 /**
  * 첫 번째 AI가 응답하지 않거나 한도에 걸리면 다음 AI로 넘어가고, 그 차례가 끝날 때까지 거기에 머문다.
- * 다음 AI가 없으면 잠깐의 장애일 때만 같은 AI로 한 번 더 해 본다.
+ * 다음 AI가 없거나 넘기지 않기로 했으면 잠깐의 장애일 때만 같은 AI로 한 번 더 해 본다.
  */
-export function createLlm(targets: LlmTarget[], beforeRequest: () => Promise<void>): Llm {
+export function createLlm(targets: LlmTarget[], rules: Rules): Llm {
   let index = 0;
   let retried = false;
+  let stay = true;
   return {
     current: () => targets[index]!,
     async chat(messages, tools, allowTools) {
       let foreign = index > 0;
       for (;;) {
-        await beforeRequest();
+        await rules.beforeRequest();
         const target = targets[index]!;
         const result = await request(target, foreign ? withoutToolCalls(messages) : messages, tools, allowTools);
         if ("reply" in result) return result.reply;
         console.error("llm", target.model, result.status, result.detail);
-        if (result.movable && index < targets.length - 1) {
+        if (result.movable && index < targets.length - 1 && (await rules.maySwitch())) {
+          stay = false;
           index++;
           foreign = true;
-        } else if (result.transient && targets.length === 1 && !retried) {
+        } else if (result.transient && stay && !retried) {
           retried = true;
         } else {
           throw explain(result.status);

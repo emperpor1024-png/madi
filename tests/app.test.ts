@@ -419,7 +419,9 @@ test("모름으로 마감된 뒤 늦게 끝난 실행은 실제 결과로 바로
     },
   });
   const db = Db.asServer(h.env);
-  const gate = new Gate([slow], db, { userId: OWNER.id, db, secret: async () => null });
+  const gate = new Gate([slow], db, {
+    userId: OWNER.id, db, secret: async () => null, access: async () => ({ token: "", scopes: [] }),
+  });
   const asked = await gate.request("slow_send", "{}", { chatId, sawOutsideText: false });
   if (asked.kind !== "approval") throw new Error(asked.kind);
   const { id } = asked.approval;
@@ -427,4 +429,25 @@ test("모름으로 마감된 뒤 늦게 끝난 실행은 실제 결과로 바로
   expect(midway).toBe("unknown");
   expect(approval).toMatchObject({ status: "done", error: null });
   expect(sent).toBe(1);
+});
+
+test("실행은 됐는데 기록만 실패하면 실패로 알리지 않고, 나중에 실제 결과로 맞춘다", async () => {
+  const later = async (approval: { id: string; chat_id: string }) => {
+    h.state.breakDb = () => false;
+    await h.pool.query("update approvals set decided_at = now() - interval '5 minutes' where id = $1", [approval.id]);
+    return (await h.json("GET", `/chats/${approval.chat_id}`)).approvals.find((a: { id: string }) => a.id === approval.id).status;
+  };
+  const run = async (broken: string[]) => {
+    await h.pool.query("delete from notes");
+    const approval = await requestDelete();
+    h.state.breakDb = ({ method, table, body }) => method === "PATCH" && broken.includes(table) && /"(done|succeeded|failed)"/.test(body);
+    const response = await h.call("POST", `/approvals/${approval.id}/approve`);
+    expect(JSON.parse(response.text).approval.status).toBe("done");
+    expect(JSON.parse(response.text).message.content).toBe("메모를 지웠습니다.");
+    expect((await h.call("POST", `/approvals/${approval.id}/approve`)).status).toBe(409);
+    return later(approval);
+  };
+  expect(await run(["approvals"])).toBe("done");
+  expect(await run(["runs"])).toBe("done");
+  expect(await run(["runs", "approvals"])).toBe("unknown");
 });

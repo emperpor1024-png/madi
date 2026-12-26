@@ -3,6 +3,10 @@ export interface Env {
   SUPABASE_PUBLISHABLE_KEY: string;
   SUPABASE_SECRET_KEY: string;
   MASTER_KEY: string;
+  /** 암호화 키를 바꿀 때만 넣는다. 있으면 새로 저장하는 것은 이 키로 잠근다. */
+  MASTER_KEY_2?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 

@@ -3,7 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import { whenSignedOut } from "./api";
 import { ChatView } from "./chat";
 import { Login } from "./login";
-import { ListPage, MemoriesPage, NotesPage, SettingsPage } from "./pages";
+import { ListPage, MemoriesPage, NotesPage } from "./pages";
+import { SettingsPage } from "./settings";
 import "./style.css";
 
 // 로그인 여부만 기억한다. 토큰은 HttpOnly 쿠키에 있어 여기서 볼 수 없다.
@@ -30,7 +31,7 @@ function App() {
   if (route === "/list") return <ListPage />;
   if (route === "/notes") return <NotesPage />;
   if (route === "/memories") return <MemoriesPage />;
-  if (route === "/settings") return <SettingsPage onSignedOut={() => change(false)} />;
+  if (route.split("?")[0] === "/settings") return <SettingsPage onSignedOut={() => change(false)} />;
   return <ChatView chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
 }
 

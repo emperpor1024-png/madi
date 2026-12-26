@@ -1,3 +1,5 @@
+import type { Env } from "./env";
+
 const encoder = new TextEncoder();
 
 function toBase64(bytes: Uint8Array): string {
@@ -36,4 +38,37 @@ export async function decrypt(
     fromBase64(sealed.ciphertext),
   );
   return new TextDecoder().decode(data);
+}
+
+export interface Sealed {
+  ciphertext: string;
+  iv: string;
+  key_version: number;
+}
+
+/** 지금 쓰는 암호화 키로 잠그고 몇 번째 키인지 함께 남긴다. */
+export async function seal(env: Env, plain: string, context: string): Promise<Sealed> {
+  const version = env.MASTER_KEY_2 ? 2 : 1;
+  return { ...(await encrypt(masterKey(env, version), plain, context)), key_version: version };
+}
+
+export function unseal(env: Env, sealed: Sealed, context: string): Promise<string> {
+  return decrypt(masterKey(env, sealed.key_version), sealed, context);
+}
+
+function masterKey(env: Env, version: number): string {
+  const key = version === 1 ? env.MASTER_KEY : version === 2 ? env.MASTER_KEY_2 : undefined;
+  if (!key) throw new Error(`master key ${version} is missing`);
+  return key;
+}
+
+const toUrlSafe = (bytes: Uint8Array) => toBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export function randomToken(): string {
+  return toUrlSafe(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/** base64url로 적은 SHA-256. PKCE의 S256과 같은 형식이다. */
+export async function sha256(text: string): Promise<string> {
+  return toUrlSafe(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text))));
 }

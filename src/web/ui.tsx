@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
 
 export function Page({ title, back, children }: { title: string; back: string; children: ComponentChildren }) {
   return (
@@ -30,3 +31,10 @@ export function when(iso: string): string {
 }
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : "처리하지 못했습니다.");
+
+export function useLoad<T>(load: () => Promise<T>) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState("");
+  useEffect(() => { load().then(setData, (e) => setError(messageOf(e))); }, []);
+  return { data, setData, error };
+}

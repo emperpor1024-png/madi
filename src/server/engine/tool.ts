@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { Preview, ProviderId, Source } from "../../shared/types";
+import type { Preview, ConnectionId, ProviderId, Source } from "../../shared/types";
+import type { Access } from "../connections/store";
 import type { Db } from "../lib/db";
 
 export interface ToolContext {
@@ -7,6 +8,8 @@ export interface ToolContext {
   /** 사용자 권한 DB. 도구는 서버 권한 DB를 받지 않는다. */
   db: Db;
   secret(id: ProviderId): Promise<string | null>;
+  /** 연결한 서비스의 접근 토큰. 연결이 없거나 끝났으면 이유를 담아 던진다. */
+  access(id: ConnectionId): Promise<Access>;
   /** 이번 차례에 남이 쓴 글(웹, 메일)을 이미 읽었는지 */
   sawOutsideText: boolean;
 }
@@ -16,6 +19,8 @@ export interface ToolResult {
   data: unknown;
   /** data에 남이 쓴 글이 섞였는지. 빠뜨리면 타입 검사에서 걸리도록 필수로 둔다. */
   outsideText: boolean;
+  /** 메일처럼 사적인 내용. 실행 기록에는 요약만 남긴다. */
+  personal?: boolean;
   /** 승인 실행 뒤 대화에 남길 한 문장 */
   summary: string;
   sources?: Source[];
@@ -27,6 +32,8 @@ interface Base<S extends z.ZodType> {
   /** 실행 중에 화면에 보이는 말 */
   label: string;
   input: S;
+  /** 이 서비스를 연결했을 때만 AI에게 알려 준다. */
+  needs?: ConnectionId;
   run(args: z.output<S>, ctx: ToolContext): Promise<ToolResult>;
 }
 

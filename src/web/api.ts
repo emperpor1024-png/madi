@@ -1,4 +1,6 @@
-import type { Approval, Chat, ChatEvent, Memory, Message, Note, ProviderId, ProviderState } from "../shared/types";
+import type {
+  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, Memory, Message, Note, ProviderId, ProviderState, Settings,
+} from "../shared/types";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -44,6 +46,13 @@ export const api = {
   removeKey: (id: ProviderId) => json<ProviderState[]>("DELETE", `/providers/${id}/key`),
   chooseModel: (id: ProviderId, model: string) =>
     json<ProviderState[]>("PUT", `/providers/${id}/model`, { model }),
+  connections: () => json<ConnectionState[]>("GET", "/connections"),
+  startGoogle: () => json<{ url: string }>("POST", "/connections/google/start"),
+  saveGithub: (token: string) => json<ConnectionState[]>("PUT", "/connections/github", { token }),
+  disconnect: (id: ConnectionId) =>
+    json<{ revoked: boolean; connections: ConnectionState[] }>("DELETE", `/connections/${id}`),
+  settings: () => json<Settings>("GET", "/settings"),
+  saveSettings: (settings: Settings) => json<Settings>("PUT", "/settings", settings),
 
   /** text가 없으면 마지막 말을 다시 처리한다. */
   async send(input: { chatId?: string; text?: string; requestId?: string }, onEvent: (event: ChatEvent) => void) {

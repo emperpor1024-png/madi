@@ -6,7 +6,8 @@ import { UserError } from "./errors";
 
 const ACCESS = "__Host-madi_access";
 const REFRESH = "__Host-madi_refresh";
-const REFRESH_DAYS = 60;
+// 쓸 때마다 다시 늘어난다. 기기를 잃어버리면 Supabase에서 세션을 지워 끊는다.
+const REFRESH_DAYS = 365;
 /** 대화 한 번이 도는 동안 만료되지 않도록 미리 갱신한다. */
 const MIN_LIFETIME_SECONDS = 300;
 

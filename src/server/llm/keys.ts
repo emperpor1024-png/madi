@@ -1,5 +1,5 @@
 import type { ProviderId, ProviderState } from "../../shared/types";
-import { decrypt, encrypt } from "../lib/crypto";
+import { seal, unseal } from "../lib/crypto";
 import type { Db } from "../lib/db";
 import type { Env } from "../lib/env";
 import { UserError } from "../lib/errors";
@@ -10,6 +10,7 @@ interface SecretRow {
   provider: ProviderId;
   ciphertext: string;
   iv: string;
+  key_version: number;
   model: string | null;
   active: boolean;
 }
@@ -54,7 +55,7 @@ export class KeyStore {
     const info = provider(id)!;
     await checkKey(info.base, info.kind, key);
     const others = await this.list();
-    const sealed = await encrypt(this.env.MASTER_KEY, key, this.context(id));
+    const sealed = await seal(this.env, key, this.context(id));
     const existing = others.find((p) => p.id === id)!;
     await this.server.insert("secrets", {
       user_id: this.userId, provider: id, ...sealed,
@@ -87,7 +88,7 @@ export class KeyStore {
 
   private async open(row: SecretRow): Promise<string> {
     try {
-      return await decrypt(this.env.MASTER_KEY, row, this.context(row.provider));
+      return await unseal(this.env, row, this.context(row.provider));
     } catch {
       throw new UserError("저장된 키를 열 수 없습니다. 설정에서 키를 다시 넣어 주세요.");
     }

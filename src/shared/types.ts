@@ -34,6 +34,8 @@ export interface MessageMeta {
   approvals?: string[];
   /** 남이 쓴 글(웹, 메일)을 읽고 쓴 답 */
   outside?: boolean;
+  /** 메일, 일정, GitHub을 읽고 쓴 답 */
+  personal?: boolean;
   /** 고른 AI가 응답하지 않아 대신 답한 AI */
   answeredBy?: string;
   error?: string;
@@ -57,6 +59,8 @@ export interface Note {
   id: string;
   content: string;
   tags: string[];
+  /** 웹이나 메일을 읽은 뒤에 적은 메모 */
+  outside: boolean;
   created_at: string;
 }
 
@@ -78,6 +82,24 @@ export interface ProviderState {
   saved: boolean;
   active: boolean;
   model: string | null;
+}
+
+export type ConnectionId = "google" | "github";
+
+export interface ConnectionState {
+  id: ConnectionId;
+  /** 서버에 필요한 값이 다 들어 있는지 */
+  ready: boolean;
+  account: string | null;
+  expired: boolean;
+  expiresAt: string | null;
+  /** 동의 화면에서 빠진 권한 */
+  missing: string[];
+}
+
+export interface Settings {
+  /** 고른 AI가 멈췄을 때 다른 AI로 이을지. public은 메일, 일정, GitHub이 나온 대화를 뺀다. */
+  switch_ai: "always" | "public" | "never";
 }
 
 /** 채팅 응답은 한 줄에 하나씩 오는 JSON 이벤트다. */

@@ -1,7 +1,10 @@
 import { type Context, Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import type { Approval, Chat, ChatEvent, Memory, Message, Note } from "../shared/types";
-import { answer } from "./engine/chat";
+import type { Approval, Chat, ChatEvent, Memory, Message, Note, Settings } from "../shared/types";
+import { answer, DEFAULT_SETTINGS } from "./engine/chat";
+import { ConnectionExpired } from "./connections/google";
+import { Connections } from "./connections/store";
 import { Gate } from "./engine/gate";
 import { openTurn } from "./engine/turn";
 import { login, logout, requireSession } from "./lib/auth";
@@ -49,9 +52,15 @@ function services(c: Context<App>) {
   const db = Db.asUser(c.env, accessToken);
   const server = Db.asServer(c.env);
   const keys = new KeyStore(c.env, server, userId);
-  const gate = new Gate(TOOLS, server, { userId, db, secret: (provider) => keys.reveal(provider) });
-  return { db, keys, gate };
+  const connections = new Connections(c.env, server, userId);
+  const gate = new Gate(TOOLS, server, {
+    userId, db, secret: (provider) => keys.reveal(provider), access: (provider) => connections.access(provider),
+  });
+  return { db, keys, gate, connections };
 }
+
+const OAUTH_COOKIE = "__Host-madi_oauth";
+const googleRedirect = (c: Context<App>) => `${new URL(c.req.url).origin}/api/oauth/google/callback`;
 
 app.post("/login", async (c) => {
   const { email, password } = await body(c, z.object({ email: z.email(), password: z.string().min(1).max(200) }));
@@ -65,6 +74,23 @@ app.post("/login", async (c) => {
 app.post("/logout", async (c) => {
   await logout(c);
   return c.json({ ok: true });
+});
+
+// 구글에서 돌아오는 요청에는 로그인 쿠키(Strict)가 오지 않는다. 시작할 때 심은 짧은 쿠키로 같은 브라우저인지 확인한다.
+app.get("/oauth/google/callback", async (c) => {
+  const browser = getCookie(c, OAUTH_COOKIE);
+  deleteCookie(c, OAUTH_COOKIE, { path: "/", secure: true });
+  c.header("referrer-policy", "no-referrer");
+  const { code, state, error } = c.req.query();
+  try {
+    if (error) throw new UserError(error === "access_denied" ? "구글 연결을 취소했습니다." : "구글이 연결을 거절했습니다.");
+    if (!browser || !code || !state) throw new UserError("연결을 시작한 브라우저가 아니거나 시간이 지났습니다.");
+    await Connections.finishGoogle(c.env, Db.asServer(c.env), { code, state, browser, redirectUri: googleRedirect(c) });
+    return c.redirect("/#/settings");
+  } catch (failure) {
+    const message = failure instanceof ConnectionExpired ? "구글이 연결 확인을 거절했습니다. 다시 시도해 주세요." : publicMessage(failure);
+    return c.redirect(`/#/settings?error=${encodeURIComponent(message)}`);
+  }
 });
 
 // 이 아래의 모든 주소는 로그인해야 쓸 수 있다.
@@ -144,7 +170,7 @@ app.post("/approvals/:id/cancel", async (c) => {
 });
 
 app.get("/notes", async (c) =>
-  c.json(await services(c).db.select<Note>("notes", { select: "id,content,tags,created_at", order: "created_at.desc", limit: 200 })));
+  c.json(await services(c).db.select<Note>("notes", { select: "id,content,tags,outside,created_at", order: "created_at.desc", limit: 200 })));
 
 app.get("/memories", async (c) =>
   c.json(await services(c).db.select<Memory>("memories", {
@@ -185,6 +211,40 @@ app.delete("/providers/:provider/key", async (c) => {
   const { keys } = services(c);
   await keys.remove(providerParam(c));
   return c.json(await keys.list());
+});
+
+app.get("/connections", async (c) => c.json(await services(c).connections.list()));
+
+app.post("/connections/google/start", async (c) => {
+  const { url, browser } = await services(c).connections.startGoogle(googleRedirect(c));
+  setCookie(c, OAUTH_COOKIE, browser, { path: "/", secure: true, httpOnly: true, sameSite: "Lax", maxAge: 600 });
+  return c.json({ url });
+});
+
+app.put("/connections/github", async (c) => {
+  const { token } = await body(c, z.object({ token: z.string().trim().min(10).max(500).regex(/^[\x21-\x7e]+$/) }));
+  const { connections } = services(c);
+  await connections.saveGithub(token);
+  return c.json(await connections.list());
+});
+
+app.delete("/connections/:provider", async (c) => {
+  const parsed = z.enum(["google", "github"]).safeParse(c.req.param("provider"));
+  if (!parsed.success) throw new UserError("없는 서비스입니다.", 404);
+  const { connections } = services(c);
+  const revoked = await connections.remove(parsed.data);
+  return c.json({ revoked, connections: await connections.list() });
+});
+
+app.get("/settings", async (c) => {
+  const [row] = await services(c).db.select<Settings>("settings", { select: "switch_ai" });
+  return c.json(row ?? DEFAULT_SETTINGS);
+});
+
+app.put("/settings", async (c) => {
+  const settings = await body(c, z.object({ switch_ai: z.enum(["always", "public", "never"]) }));
+  await services(c).db.insert("settings", { user_id: c.get("session").userId, ...settings }, "user_id");
+  return c.json(settings);
 });
 
 app.notFound((c) => c.json({ error: "없는 주소입니다." }, 404));

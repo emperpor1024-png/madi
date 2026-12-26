@@ -62,12 +62,12 @@ export class Gate {
     if (!row) throw new UserError("이미 처리했거나 시간이 지난 요청입니다.", 409);
 
     const tool = this.tools.find((t) => t.name === row.tool);
+    let result: ToolResult;
     try {
       if (!tool) throw new UserError("이 작업은 더 이상 지원하지 않습니다.");
-      const result = await this.execute(tool, tool.input.parse(row.args), { ...this.base, sawOutsideText: false }, {
+      result = await this.execute(tool, tool.input.parse(row.args), { ...this.base, sawOutsideText: false }, {
         chat_id: row.chat_id, approval_id: row.id,
       });
-      return { approval: await this.settle(id, { status: "done" }), summary: result.summary };
     } catch (error) {
       const message = publicMessage(error);
       return {
@@ -75,6 +75,12 @@ export class Gate {
         summary: `실행하지 못했습니다. ${message}`,
       };
     }
+    // 여기부터는 이미 실행됐다. 기록하지 못해도 실패로 적지 않는다. 실행 기록을 보고 나중에 바로잡는다.
+    const approval = await this.settle(id, { status: "done" }).catch((error): Approval => {
+      console.error("settle", id, error);
+      return { ...visible(row), status: "done" };
+    });
+    return { approval, summary: result.summary };
   }
 
   async cancel(id: string): Promise<Approval> {
@@ -108,11 +114,13 @@ export class Gate {
     }));
   }
 
-  /** 승인을 따낸 실행 하나만 부른다. 그래서 상태를 따지지 않고 적어, 먼저 "모름"으로 마감됐어도 실제 결과로 바로잡는다. */
+  /** 승인을 따낸 실행 하나만 부른다. 먼저 "모름"으로 마감됐어도 실제 결과로 바로잡고, 확정된 결과는 바꾸지 않는다. */
   private async settle(id: string, patch: object): Promise<Approval> {
     const [row] = await this.server.update<ApprovalRow>("approvals",
-      { id: `eq.${id}`, user_id: `eq.${this.base.userId}` }, { error: null, ...patch });
-    return visible(row!);
+      { id: `eq.${id}`, user_id: `eq.${this.base.userId}`, status: "in.(approved,unknown)" }, { error: null, ...patch });
+    if (row) return visible(row);
+    const [settled] = await this.server.select<ApprovalRow>("approvals", { id: `eq.${id}`, user_id: `eq.${this.base.userId}` });
+    return visible(settled!);
   }
 
   private async execute(tool: Tool, args: unknown, ctx: ToolContext, link: object): Promise<ToolResult> {
@@ -126,10 +134,11 @@ export class Gate {
     try {
       result = await tool.run(args, ctx);
     } catch (error) {
-      await finish({ status: "failed", error: publicMessage(error) });
+      await finish({ status: "failed", error: publicMessage(error) }).catch((e) => console.error("run log", run.id, e));
       throw error;
     }
-    await finish({ status: "succeeded", output: logged(result) });
+    // 이미 실행됐으므로 기록에 실패해도 실패로 알리지 않는다. 그러면 사용자가 한 번 더 시킬 수 있다.
+    await finish({ status: "succeeded", output: logged(result) }).catch((error) => console.error("run log", run.id, error));
     return result;
   }
 }
@@ -140,6 +149,7 @@ function visible({ id, chat_id, tool, preview, status, error, expires_at }: Appr
 }
 
 function logged(result: ToolResult): { summary: string; data?: unknown; sources?: Source[] } {
+  if (result.personal) return { summary: result.summary };
   const small = JSON.stringify(result.data ?? null).length <= MAX_LOGGED;
   return { summary: result.summary, sources: result.sources, ...(small ? { data: result.data } : {}) };
 }

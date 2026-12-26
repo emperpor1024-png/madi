@@ -16,6 +16,8 @@ interface Turn {
   specs: ToolSpec[];
   /** 처리 권한을 유지한다. 잃었으면 던진다. */
   keepLease(): Promise<void>;
+  /** 지금 쓰는 AI에게 메일, 일정, GitHub 내용을 보여도 되는지 */
+  personalAllowed(): boolean;
   chatId: string;
   messages: LlmMessage[];
   onTool(label: string): void;
@@ -24,7 +26,7 @@ interface Turn {
   traces: ToolTrace[];
   approvals: string[];
   /** 남이 쓴 글이 지금 읽는 대화에 들어 있는지. 도구가 밖의 글을 가져오면 true가 된다. */
-  taint: { outside: boolean };
+  taint: { outside: boolean; personal: boolean };
 }
 
 /** 모델이 답을 낼 때까지 도구를 고르고 실행하기를 되풀이한다. */
@@ -50,6 +52,11 @@ export async function runTurn(turn: Turn): Promise<string> {
         respond({ error: "이번 요청에서 쓸 수 있는 도구 횟수를 넘었습니다." });
         continue;
       }
+      if (tool?.needs && !turn.personalAllowed()) {
+        traces.push({ tool: tool.name, label: tool.label, ok: false });
+        respond({ error: "고른 AI가 응답하지 않아 다른 AI가 대신 답하는 중이다. 메일, 일정, GitHub 내용은 이 AI에게 보내지 않는다. 잠시 후 다시 물어보거나 설정에서 바꾸라고 알린다." });
+        continue;
+      }
       await turn.keepLease();
       if (tool) turn.onTool(tool.label);
 
@@ -59,6 +66,7 @@ export async function runTurn(turn: Turn): Promise<string> {
       const label = tool?.label ?? call.function.name;
       if (outcome.kind === "result") {
         taint.outside ||= outcome.result.outsideText;
+        taint.personal ||= outcome.result.personal ?? false;
         traces.push({ tool: call.function.name, label, ok: true, sources: outcome.result.sources });
         respond(outcome.result.data);
       } else if (outcome.kind === "approval") {

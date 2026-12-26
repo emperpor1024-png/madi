@@ -1,9 +1,7 @@
 import { z } from "zod";
-import type { Note as NoteView } from "../../shared/types";
+import type { Note } from "../../shared/types";
 import { defineTool, type ToolContext } from "../engine/tool";
 import { UserError } from "../lib/errors";
-
-type Note = NoteView & { outside: boolean };
 
 export const saveNote = defineTool({
   name: "save_note",

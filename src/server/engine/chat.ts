@@ -1,10 +1,11 @@
-import type { Approval, ChatEvent, Message, MessageMeta, ToolTrace } from "../../shared/types";
+import type { Approval, ChatEvent, Message, MessageMeta, Settings, ToolTrace } from "../../shared/types";
+import type { Connections } from "../connections/store";
 import type { Db } from "../lib/db";
 import { publicMessage, UserError } from "../lib/errors";
 import { createLlm, type LlmMessage } from "../llm/client";
 import type { KeyStore } from "../llm/keys";
 import { recall } from "../memory/store";
-import { TOOL_SPECS, TOOLS } from "../tools";
+import { specsFor, TOOLS } from "../tools";
 import type { Gate } from "./gate";
 import { runTurn } from "./loop";
 import { systemPrompt } from "./prompt";
@@ -17,6 +18,7 @@ interface Deps {
   db: Db;
   keys: KeyStore;
   gate: Gate;
+  connections: Connections;
 }
 
 /**
@@ -34,6 +36,8 @@ async function alreadyDone(db: Db, chatId: string, since: string): Promise<strin
     + changes.map((r) => `- ${r.tool} ${JSON.stringify(r.input).slice(0, 500)}`).join("\n");
 }
 
+export const DEFAULT_SETTINGS: Settings = { switch_ai: "public" };
+
 export async function answer(
   deps: Deps, turn: { lease: TurnLease; retry: boolean }, emit: (event: ChatEvent) => void,
 ): Promise<void> {
@@ -42,29 +46,42 @@ export async function answer(
   const { chatId } = lease;
   let content = "";
   const meta: MessageMeta & { tools: ToolTrace[]; approvals: string[] } = { tools: [], approvals: [] };
-  const taint = { outside: false };
+  const taint = { outside: false, personal: false };
   try {
     const recent = (await db.select<Message>("messages", {
       select: "id,role,content,meta,created_at", chat_id: `eq.${chatId}`, order: "id.desc", limit: HISTORY_MESSAGES,
     })).reverse();
     const lastUser = recent.findLast((m) => m.role === "user");
     if (!lastUser) throw new UserError("이 대화를 찾을 수 없습니다.", 404);
-    const [targets, memories, done] = await Promise.all([
+    const [targets, memories, connections, done] = await Promise.all([
       deps.keys.llms(),
       recall(db, lastUser.content),
+      deps.connections.list(),
       turn.retry ? alreadyDone(db, chatId, lastUser.created_at) : "",
     ]);
+    const connected = connections.filter((c) => c.account && !c.expired).map((c) => c.id);
     // 웹을 읽고 쓴 답이 이번에 읽을 대화에 남아 있으면 그 글도 밖에서 온 것으로 본다.
     taint.outside = recent.some((m) => m.meta.outside);
+    taint.personal = recent.some((m) => m.meta.personal);
     const history: LlmMessage[] = recent
       .filter((m) => !m.meta.error && m.content)
       .map((m) => ({ role: m.role, content: m.content.slice(0, HISTORY_CHARS) }));
 
-    const llm = createLlm(targets, () => lease.keep());
+    let policy = DEFAULT_SETTINGS.switch_ai;
+    const llm = createLlm(targets, {
+      beforeRequest: () => lease.keep(),
+      // 멈췄을 때만 읽어 외부 호출을 아낀다.
+      async maySwitch() {
+        const [row] = await db.select<Settings>("settings", { select: "switch_ai" });
+        policy = (row ?? DEFAULT_SETTINGS).switch_ai;
+        return policy === "always" || (policy === "public" && !taint.personal);
+      },
+    });
     content = await runTurn({
-      llm, gate: deps.gate, tools: TOOLS, specs: TOOL_SPECS, chatId,
+      llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId,
       keepLease: () => lease.keep(),
-      messages: [{ role: "system", content: systemPrompt(memories) + done }, ...history],
+      personalAllowed: () => llm.current() === targets[0] || policy === "always",
+      messages: [{ role: "system", content: systemPrompt(memories, connected) + done }, ...history],
       traces: meta.tools, approvals: meta.approvals, taint,
       onTool: (label) => emit({ t: "tool", label }),
       onApproval: (approval: Approval) => emit({ t: "approval", approval }),
@@ -75,6 +92,7 @@ export async function answer(
     meta.error = publicMessage(error);
   }
   if (taint.outside) meta.outside = true;
+  if (taint.personal) meta.personal = true;
   if (!(await lease.renew())) return;
   // 화면을 닫아도 답은 저장되고, 다시 열면 보인다.
   const message = await db.insert<Message>("messages", { chat_id: chatId, role: "assistant", content, meta });

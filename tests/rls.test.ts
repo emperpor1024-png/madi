@@ -3,7 +3,9 @@ import { startPostgres } from "./support/postgres";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
-const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets"];
+const TABLES = ["chats", "messages", "notes", "memories", "approvals", "runs", "secrets", "connections", "oauth_transactions", "settings"];
+/** 서버 키만 접근하는 표 */
+const SERVER_ONLY = ["secrets", "connections", "oauth_transactions"];
 let db: Awaited<ReturnType<typeof startPostgres>>;
 
 async function as(role: string, sub: string | null, sql: string, values: unknown[] = []) {
@@ -36,6 +38,7 @@ beforeAll(async () => {
   await db.pool.query("insert into approvals (user_id, chat_id, tool, args, preview) values ($1, $2, 't', '{}', '{}')", [A, chat.id]);
   await db.pool.query("insert into runs (user_id, tool) values ($1, 't')", [A]);
   await db.pool.query("insert into secrets (user_id, provider, ciphertext, iv) values ($1, 'groq', 'x', 'y')", [A]);
+  await db.pool.query("insert into settings (user_id) values ($1)", [A]);
 }, 60_000);
 afterAll(() => db.stop());
 
@@ -50,13 +53,13 @@ test.each(TABLES)("로그인하지 않으면 %s를 읽을 수 없다", async (ta
   await expect(as("anon", null, `select * from ${table}`)).rejects.toThrow(/permission denied/);
 });
 
-test.each(TABLES.filter((t) => t !== "secrets"))("다른 사람의 %s는 보이지 않는다", async (table) => {
+test.each(TABLES.filter((t) => !SERVER_ONLY.includes(t)))("다른 사람의 %s는 보이지 않는다", async (table) => {
   expect(await as("authenticated", B, `select * from ${table}`)).toHaveLength(0);
   expect((await as("authenticated", A, `select * from ${table}`)).length).toBeGreaterThan(0);
 });
 
-test("암호화된 키는 본인 계정으로도 읽을 수 없다", async () => {
-  await expect(as("authenticated", A, "select * from secrets")).rejects.toThrow(/permission denied/);
+test.each(SERVER_ONLY)("%s는 본인 계정으로도 읽을 수 없다", async (table) => {
+  await expect(as("authenticated", A, `select * from ${table}`)).rejects.toThrow(/permission denied/);
 });
 
 test("승인 상태와 실행 기록은 본인 계정으로도 바꿀 수 없다", async () => {

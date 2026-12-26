@@ -137,6 +137,7 @@ th, td { text-align: left; padding: 7px 16px 7px 0; border-bottom: 1px solid var
 .danger { color: var(--seal); font-weight: 600; }
 .note { padding: 16px 0; border-bottom: 1px solid var(--shade); }
 .note p { white-space: pre-wrap; }
+.outside { padding: 0 8px; border-radius: 6px; background: var(--shade); color: var(--soft); }
 .note footer { display: flex; gap: 12px; margin-top: 6px; font-size: 14px; color: var(--leaf); }
 
 .provider { padding: 8px 0 12px; border-bottom: 1px solid var(--shade); }
@@ -152,6 +153,10 @@ form input {
   border: 1px solid var(--stem); border-radius: 10px; background: var(--paper); font-size: 17px;
 }
 .provider form .hint { margin-bottom: 12px; }
+.head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head h3, .head button { white-space: nowrap; }
+.choice { display: block; padding: 12px 0; color: var(--soft); font-size: 15px; }
+.choice select { display: block; width: 100%; margin-top: 4px; color: var(--ink); font-size: 16px; }
 .page > .hint { margin: 16px 0 20px; }
 
 .login { margin: auto 0; padding: 24px 28px 18vh; }
