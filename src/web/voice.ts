@@ -163,7 +163,7 @@ export const saveVoice = (uri: string) => localStorage.setItem(VOICE_KEY, uri);
 /** 목소리마다 원래 높이가 달라 따로 기억한다. */
 const pitchKey = () => `madi-pitch:${myVoice()?.voiceURI ?? ""}`;
 export const pitch = {
-  /** 차분한 남자 목소리는 120Hz쯤이다. 200Hz쯤인 여자 목소리는 그만큼 낮추고, 남자 목소리는 거의 그대로 둔다. */
+  /** 1이 그 목소리의 원래 높이다. 몇 Hz로 나는지는 기기마다 달라, 들어 보고 고치는 시작값이다. */
   mine: () => {
     const voice = myVoice();
     return Number(localStorage.getItem(pitchKey())) || (voice && MALE.test(voice.name) ? 0.95 : 0.6);
@@ -171,7 +171,7 @@ export const pitch = {
   save: (value: number) => localStorage.setItem(pitchKey(), String(value)),
 };
 
-/** 문장 사이에 쉬는 시간. 목소리마다 끝에 조금 쉬는 것과 합쳐 0.3~0.5초쯤 된다. */
+/** 문장 사이에 더 쉬는 시간. 목소리와 기기에 따라 끝에 쉬는 시간이 여기에 더해진다. */
 const BREATH_MS = 150;
 let speaking = 0;
 
