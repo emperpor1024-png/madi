@@ -16,7 +16,7 @@ import { type App, type Env, missingSettings } from "./lib/env";
 import { publicMessage, UserError } from "./lib/errors";
 import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
-import { checkRoom } from "./tools/jobs";
+import { checkRoom, LABELS, mailText } from "./tools/jobs";
 
 const app = new Hono<App>().basePath("/api");
 
@@ -263,7 +263,7 @@ app.put("/settings", async (c) => {
   return c.json(settings);
 });
 
-const viewJob = (job: Job): JobView => ({ ...job, when: scheduleText(job) });
+const viewJob = (job: Job): JobView => ({ ...job, detail: `${LABELS[job.kind]}\n${job.kind === "mail" ? mailText(job.detail) : job.detail}`, when: scheduleText(job) });
 const listAllJobs = async (db: Db) => (await db.select<Job>("jobs", {
   select: "id,kind,title,detail,every_minutes,at_time,weekdays,run_date,enabled,next_run_at,last_run_at,last_status,last_error,chat_id",
   order: "created_at.desc", limit: 100,

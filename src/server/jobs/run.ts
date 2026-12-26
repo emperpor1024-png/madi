@@ -27,6 +27,8 @@ const MAIL_BATCH = 25;
 const MAIL_PAGES = 5;
 const ISSUE_PAGE = 30;
 const NO_CHANGE = "변동 없음";
+/** 답 전체가 변동이 없다는 말일 때만 맞는다. "변동 없으나 …"처럼 뒤에 다른 말이 붙으면 알린다. */
+const UNCHANGED = /^(확인(했습니다|완료|결과))?(지난번과비교해|지난번과|이전과)?(변동|변화)(사항)?(이|은)?(없음|없습니다|없어요)$/;
 
 interface Row extends Job {
   user_id: string;
@@ -216,6 +218,6 @@ async function ask(job: Row, db: Db, keys: KeyStore, connections: Connections, g
     ...(llm.current() !== targets[0] ? { answeredBy: llm.current().label } : {}),
   };
   if (!watching) return { text, meta };
-  if (last !== undefined && text.replace(/["'.\s]/g, "").startsWith(NO_CHANGE.replace(" ", ""))) return { text: null };
+  if (last !== undefined && UNCHANGED.test(text.replace(/[^\p{L}\p{N}]/gu, ""))) return { text: null };
   return { text, meta, state: { last: text.slice(0, 1500), personal: taint.personal } };
 }

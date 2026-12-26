@@ -10,28 +10,66 @@ import { gmail } from "./mail";
 const MAX_JOBS = 20;
 const MIN_WATCH_MINUTES = 180;
 
-const LABELS: Record<Job["kind"], string> = {
+export const LABELS: Record<Job["kind"], string> = {
   remind: "알림", brief: "정리해서 알리기", watch: "변동이 있을 때만 알리기", mail: "새 메일이 오면 알리기", github: "GitHub 변동 알리기",
 };
 
+/** 모델이 고르는 이름. 하는 일이 이름에 드러나야 헷갈리지 않는다. */
+const KINDS = { say_text: "remind", research_and_report: "brief", watch_web: "watch", new_mail: "mail", github_changes: "github" } as const;
+
 const input = z.object({
-  kind: z.enum(["remind", "brief", "watch", "mail", "github"])
-    .describe("remind 정한 말을 알림, brief 때마다 조사하고 정리, watch 지난번과 달라졌을 때만 알림, mail 새 메일이 오면 알림, github 이슈와 PR 변동 알림"),
+  what: z.enum(["say_text", "research_and_report", "watch_web", "new_mail", "github_changes"])
+    .describe("say_text 정한 문장을 그대로 알림. research_and_report 그때 일정, 메일, 날씨, 뉴스 등을 찾아 정리해서 알림. watch_web 가격이나 웹 소식이 바뀌면 알림. new_mail 새 메일이 오면 알림. github_changes 저장소의 이슈와 PR에 변동이 있으면 알림"),
   title: z.string().trim().min(1).max(60).describe("짧은 이름"),
-  detail: z.string().trim().min(1).max(2000)
-    .describe("remind 알릴 말. brief와 watch 할 일을 자세히. mail Gmail 검색식(예: from:kim, 전체면 in:inbox). github 저장소 이름"),
+  text: z.string().trim().min(1).max(1000).optional().describe("say_text에서 알릴 문장"),
+  task: z.string().trim().min(1).max(2000).optional().describe("research_and_report와 watch_web에서 그때 할 일을 자세히"),
+  mail_from: z.string().trim().max(200).optional().describe("new_mail에서 보낸 사람을 정했을 때만. 이름이나 주소"),
+  mail_words: z.string().trim().max(200).optional().describe("new_mail에서 메일에 들어 있어야 할 말을 정했을 때만"),
+  repo: z.string().trim().max(200).optional().describe("github_changes의 저장소 이름"),
   repeat: z.enum(["once", "daily", "weekly", "interval"])
-    .describe("once 한 번만('5분 뒤에', '내일 3시에'), daily 매일, weekly 정한 요일마다, interval 일정한 간격으로 확인. 되풀이하라는 말이 없으면 remind와 brief는 once"),
+    .describe("once 한 번만('5분 뒤에', '내일 3시에'), daily 매일, weekly 정한 요일마다, interval 일정한 간격으로 확인. 되풀이하라는 말이 없으면 say_text와 research_and_report는 once, 나머지는 interval"),
   after_minutes: z.number().int().min(1).max(1440).optional().describe("once에서 '몇 분 뒤', '몇 시간 뒤'라고 했을 때. 이때 at_time은 넣지 않는다"),
   at_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("서울 시각 HH:MM"),
   run_date: z.iso.date().optional().describe("once의 날짜 YYYY-MM-DD. 비우면 그 시각이 처음 오는 날"),
   weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]).describe("weekly에서만. 0 일요일 ~ 6 토요일"),
-  every_minutes: z.number().int().min(10).max(10080).optional().describe("interval에서만. watch는 180부터, mail과 github는 10부터. 말이 없으면 비운다"),
+  every_minutes: z.number().int().min(10).max(10080).optional().describe("interval에서만. watch_web은 180부터, 나머지는 10부터. 사용자가 간격을 말하지 않았으면 비운다"),
 });
 
 const POLLING = { mail: 15, github: 15, watch: 720 };
 
-function build({ kind, title, detail, ...when }: z.output<typeof input>) {
+/** 검색식을 사람이 읽을 말로 바꾼다. */
+export const mailText = (query: string) => query.replace(/^in:inbox\s*/, "").replace(/from:"([^"]*)"/, "보낸 사람 $1").replace(/"/g, "") || "받은 메일 전체";
+
+/** 종류에 맞는 칸을 읽는다. 잘못 고른 듯하면 어느 것을 골라야 하는지 알려 다시 고르게 한다. */
+function detailOf(args: z.output<typeof input>): string {
+  const need = (value: string | undefined, name: string) => {
+    if (!value) throw new UserError(`${args.what}에는 ${name}이 필요합니다.`);
+    return value;
+  };
+  switch (args.what) {
+    case "say_text": {
+      const text = need(args.text, "text");
+      if (/(정리|요약|조사|검색|브리핑)\s*해\s*(서|줘|주|달)/.test(text)) throw new UserError("그때 찾아보고 정리할 일이면 research_and_report로 만들고 task에 할 일을 적는다.");
+      return text;
+    }
+    case "research_and_report": return need(args.task, "task");
+    case "watch_web": {
+      const task = need(args.task, "task");
+      if (/^[\w.-]+\/[\w.-]+$/.test(task) || (/저장소|깃허브|github/i.test(task) && !/커밋|commit/i.test(task))) throw new UserError("GitHub 저장소의 변동은 github_changes로 만들고 repo에 저장소 이름을 적는다.");
+      return task;
+    }
+    case "new_mail": {
+      // 검색식은 서버가 만든다. 모델이 쓴 문장을 그대로 검색하면 아무 메일도 걸리지 않는다.
+      const quoted = (value: string) => `"${value.replace(/["\\]/g, " ").trim()}"`;
+      return ["in:inbox", args.mail_from && `from:${quoted(args.mail_from)}`, args.mail_words && quoted(args.mail_words)].filter(Boolean).join(" ");
+    }
+    case "github_changes": return need(args.repo, "repo");
+  }
+}
+
+function build({ title, ...when }: z.output<typeof input>) {
+  const kind = KINDS[when.what];
+  const detail = detailOf({ title, ...when });
   const base = { kind, title, detail, every_minutes: null, at_time: when.at_time ?? null, weekdays: [] as number[], run_date: null as string | null };
   const now = Date.now();
   if (when.repeat === "interval") {
@@ -65,10 +103,10 @@ export function checkRoom(jobs: Job[], added: Parameters<typeof aiRunsPerDay>[0]
 
 async function prepare(args: z.output<typeof input>, ctx: ToolContext) {
   const job = build(args);
-  if (args.kind === "mail") await gmail(ctx);
-  if (args.kind === "github") {
+  if (job.kind === "mail") await gmail(ctx);
+  if (job.kind === "github") {
     const { token, account } = await ctx.access("github");
-    job.detail = fullName(args.detail, account);
+    job.detail = fullName(job.detail, account);
     if (!/^[\w.-]+\/[\w.-]+$/.test(job.detail) || job.detail.includes("..")) throw new UserError("저장소 이름이 맞지 않습니다.");
     await githubGet(token, `/repos/${job.detail}`);
   }
@@ -88,7 +126,7 @@ export const addJob = defineTool({
     const job = await prepare(args, ctx);
     return {
       title: "이 자동 작업을 만들까요?",
-      fields: [{ label: "이름", value: job.title }, { label: "하는 일", value: `${LABELS[job.kind]}\n${job.detail}` }, { label: "언제", value: scheduleText(job) }],
+      fields: [{ label: "이름", value: job.title }, { label: "하는 일", value: `${LABELS[job.kind]}\n${job.kind === "mail" ? mailText(job.detail) : job.detail}` }, { label: "언제", value: scheduleText(job) }],
       confirm: "만들기",
     };
   },
@@ -97,8 +135,8 @@ export const addJob = defineTool({
     await ctx.db.insert("jobs", job);
     const when = scheduleText(job);
     return {
-      outsideText: false, data: { saved: true, when, note: "끄거나 지우는 것은 앱의 자동 작업 화면에서 한다. 알림은 설정에서 켜야 온다." },
-      summary: "자동 작업을 만들었습니다.", report: `자동 작업을 만들었습니다.\n\n${job.title}\n${when}`,
+      outsideText: false, data: { saved: true, what: LABELS[job.kind], when, note: "끄거나 지우는 것은 앱의 자동 작업 화면에서 한다. 알림은 설정에서 켜야 온다." },
+      summary: "자동 작업을 만들었습니다.", report: `자동 작업을 만들었습니다.\n\n${job.title}\n${LABELS[job.kind]}\n${when}`,
     };
   },
 });

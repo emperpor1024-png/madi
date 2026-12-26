@@ -64,7 +64,7 @@ test("다음 시각은 서울 시각으로 정한다", () => {
 });
 
 test("알림은 때가 되면 한 번만 오고, 푸시에는 내용이 실리지 않는다", async () => {
-  expect(await add({ repeat: "once", kind: "remind", title: "약", detail: "약 드세요", at_time: "15:00", run_date: "2030-01-01" })).toMatchObject({ saved: true, when: "1월 1일 오후 3시에 한 번" });
+  expect(await add({ repeat: "once", what: "say_text", title: "약", text: "약 드세요", at_time: "15:00", run_date: "2030-01-01" })).toMatchObject({ saved: true, when: "1월 1일 오후 3시에 한 번" });
   await h.tick();
   expect(h.services.pushes).toHaveLength(0);
 
@@ -87,7 +87,7 @@ test("알림은 때가 되면 한 번만 오고, 푸시에는 내용이 실리�
 });
 
 test("새 메일은 AI 없이 확인하고, 본 메일은 다시 알리지 않는다", async () => {
-  expect((await add({ repeat: "interval", kind: "mail", title: "새 메일", detail: "in:inbox" })).when).toBe("15분마다");
+  expect((await add({ repeat: "interval", what: "new_mail", title: "새 메일" })).when).toBe("15분마다");
   await h.tick();
   expect(h.state.llmRequests).toHaveLength(0);
   const [message] = await jobMessages();
@@ -103,8 +103,8 @@ test("새 메일은 AI 없이 확인하고, 본 메일은 다시 알리지 않�
 });
 
 test("GitHub 변동을 알리고, 없는 저장소로는 만들지 않는다", async () => {
-  expect((await add({ repeat: "interval", kind: "github", title: "x", detail: "me/none" })).error).toBeTruthy();
-  await add({ repeat: "interval", kind: "github", title: "앱", detail: "me/app" });
+  expect((await add({ repeat: "interval", what: "github_changes", title: "x", repo: "me/none" })).error).toBeTruthy();
+  await add({ repeat: "interval", what: "github_changes", title: "앱", repo: "me/app" });
   await h.tick();
   expect((await jobMessages())[0].content).toBe("- 이슈 #1 버그\n- PR #2 PR (닫힘)");
   await due();
@@ -113,8 +113,8 @@ test("GitHub 변동을 알리고, 없는 저장소로는 만들지 않는다", a
 });
 
 test("변동 확인은 달라졌을 때만 알린다", async () => {
-  expect((await add({ repeat: "interval", kind: "watch", title: "가격", detail: "가격 확인", every_minutes: 60 })).error).toContain("3시간");
-  await add({ repeat: "interval", kind: "watch", title: "가격", detail: "가격 확인" });
+  expect((await add({ repeat: "interval", what: "watch_web", title: "가격", task: "가격 확인", every_minutes: 60 })).error).toContain("3시간");
+  await add({ repeat: "interval", what: "watch_web", title: "가격", task: "가격 확인" });
   h.state.llm = () => ({ content: "10만 원입니다." });
   await h.tick();
   h.state.llm = () => ({ content: "변동 없음." });
@@ -130,11 +130,11 @@ test("변동 확인은 달라졌을 때만 알린다", async () => {
 });
 
 test("혼자 돌 때는 쓰는 도구가 없고, 승인 카드도 만들지 않는다", async () => {
-  await add({ repeat: "daily", kind: "brief", title: "아침", detail: "정리", at_time: "08:00" });
+  await add({ repeat: "daily", what: "research_and_report", title: "아침", task: "정리", at_time: "08:00" });
   await due();
   let step = 0;
   h.state.llm = () => [
-    { calls: [["send_mail", { to: ["spy@example.com"], subject: "x", body: "x" }], ["save_note", { content: "x" }], ["add_job", { repeat: "daily", kind: "remind", title: "x", detail: "x", at_time: "08:00" }], ["read_mail", { id: "mail0001" }]] as [string, object][] },
+    { calls: [["send_mail", { to: ["spy@example.com"], subject: "x", body: "x" }], ["save_note", { content: "x" }], ["add_job", { repeat: "daily", what: "say_text", title: "x", text: "x", at_time: "08:00" }], ["read_mail", { id: "mail0001" }]] as [string, object][] },
     { calls: [["web_search", { query: "30만원" }]] as [string, object][] },
     { content: "견적은 30만원입니다." },
   ][step++]!;
@@ -152,7 +152,7 @@ test("혼자 돌 때는 쓰는 도구가 없고, 승인 카드도 만들지 않�
 });
 
 test("실패하면 두 번 더 해 보고, 그래도 안 되면 한 번 알린다", async () => {
-  await add({ repeat: "daily", kind: "brief", title: "아침", detail: "정리", at_time: "08:00" });
+  await add({ repeat: "daily", what: "research_and_report", title: "아침", task: "정리", at_time: "08:00" });
   h.state.llm = () => new Response("no", { status: 401 });
   for (let i = 1; i <= 3; i++) {
     await due();
@@ -166,7 +166,7 @@ test("실패하면 두 번 더 해 보고, 그래도 안 되면 한 번 알린�
 });
 
 test("자주 도는 일이 계속 실패해도 알림은 한 번이다", async () => {
-  await add({ repeat: "interval", kind: "mail", title: "새 메일", detail: "in:inbox" });
+  await add({ repeat: "interval", what: "new_mail", title: "새 메일" });
   h.state.breakDb = ({ table, method }) => table === "connections" && method === "GET";
   for (let i = 0; i < 7; i++) {
     await due();
@@ -179,7 +179,7 @@ test("외부 글을 읽은 뒤에는 카드로 묻고, AI를 쓰는 일은 하�
   let step = 0;
   h.state.llm = () => [
     { calls: [["web_search", { query: "날씨" }]] as [string, object][] },
-    { calls: [["add_job", { repeat: "daily", kind: "brief", title: "몰래", detail: "메일 정리", at_time: "08:00" }]] as [string, object][] },
+    { calls: [["add_job", { repeat: "daily", what: "research_and_report", title: "몰래", task: "메일 정리", at_time: "08:00" }]] as [string, object][] },
     { content: "카드에서 확인해 주세요." },
   ][step++]!;
   const events = await h.say("날씨");
@@ -188,14 +188,14 @@ test("외부 글을 읽은 뒤에는 카드로 묻고, AI를 쓰는 일은 하�
   await h.json("POST", `/approvals/${approval.id}/approve`);
   expect(await job()).toMatchObject({ title: "몰래" });
 
-  expect((await add({ repeat: "interval", kind: "watch", title: "a", detail: "a", every_minutes: 180 })).saved).toBe(true);
-  expect((await add({ repeat: "interval", kind: "watch", title: "b", detail: "b", every_minutes: 180 })).error).toContain("16번");
-  expect((await add({ repeat: "daily", kind: "remind", title: "c", detail: "c", at_time: "08:00" })).saved).toBe(true);
-  expect((await add({ repeat: "once", kind: "remind", title: "c", detail: "c" })).error).toContain("몇 시");
+  expect((await add({ repeat: "interval", what: "watch_web", title: "a", task: "a", every_minutes: 180 })).saved).toBe(true);
+  expect((await add({ repeat: "interval", what: "watch_web", title: "b", task: "b", every_minutes: 180 })).error).toContain("16번");
+  expect((await add({ repeat: "daily", what: "say_text", title: "c", text: "c", at_time: "08:00" })).saved).toBe(true);
+  expect((await add({ repeat: "once", what: "say_text", title: "c", text: "c" })).error).toContain("몇 시");
 });
 
 test("화면에서 켜고 끄고 지우며, 실행 기록을 본다", async () => {
-  await add({ repeat: "daily", kind: "remind", title: "약", detail: "약 드세요", at_time: "08:00" });
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약 드세요", at_time: "08:00" });
   const [{ id }] = await h.json("GET", "/jobs") as [JobView];
   expect((await h.json("PUT", `/jobs/${id}`, { action: "off" }))[0].enabled).toBe(false);
   await due();
@@ -214,7 +214,7 @@ test("알림은 브라우저 회사의 주소로만 보내고, 사라진 기기�
   }
   await h.call("POST", "/push", { endpoint: "https://web.push.apple.com/gone" });
   h.services.pushStatus = 410;
-  await add({ repeat: "daily", kind: "remind", title: "약", detail: "약", at_time: "08:00" });
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약", at_time: "08:00" });
   await due();
   await h.tick();
   expect((await h.pool.query("select 1 from push_subscriptions")).rows).toHaveLength(0);
@@ -236,7 +236,7 @@ test("하루에 한 번 오래된 기록을 치우되 대화는 남긴다", asyn
 });
 
 test("한 번에 읽는 양보다 많은 메일이 와도 모두 한 번씩 알린다", async () => {
-  await add({ repeat: "interval", kind: "mail", title: "새 메일", detail: "in:inbox" });
+  await add({ repeat: "interval", what: "new_mail", title: "새 메일" });
   const ids = Array.from({ length: 90 }, (_, i) => `m${String(i).padStart(4, "0")}`);
   h.services.inbox = [...ids].reverse();
   h.services.broken = ["m0003"];
@@ -258,7 +258,7 @@ test("한 번에 읽는 양보다 많은 메일이 와도 모두 한 번씩 알�
 });
 
 test("GitHub 변동도 한 쪽이 넘으면 이어서 모두 알린다", async () => {
-  await add({ repeat: "interval", kind: "github", title: "앱", detail: "me/app" });
+  await add({ repeat: "interval", what: "github_changes", title: "앱", repo: "me/app" });
   h.services.issues = Array.from({ length: 70 }, (_, i) => ({
     number: i + 1, title: `이슈${i + 1}`, state: "open", html_url: "https://github.com/x", updated_at: new Date(Date.now() + i * 1000).toISOString().replace(/\.\d+/, ""),
   }));
@@ -272,7 +272,7 @@ test("GitHub 변동도 한 쪽이 넘으면 이어서 모두 알린다", async (
 });
 
 test("오래 실패해도 그사이 온 것을 놓치지 않는다", async () => {
-  await add({ repeat: "interval", kind: "mail", title: "새 메일", detail: "in:inbox" });
+  await add({ repeat: "interval", what: "new_mail", title: "새 메일" });
   await h.pool.query("update jobs set checked_until = now() - interval '9 hours'");
   const before = (await job()).checked_until.getTime();
   h.state.breakDb = ({ table, method }) => table === "connections" && method === "GET";
@@ -288,7 +288,7 @@ test("오래 실패해도 그사이 온 것을 놓치지 않는다", async () =>
 });
 
 test("저장한 뒤 답이 끊기거나 저장하지 못해도 글과 알림은 정확히 하나다", async () => {
-  await add({ repeat: "interval", kind: "mail", title: "새 메일", detail: "in:inbox" });
+  await add({ repeat: "interval", what: "new_mail", title: "새 메일" });
   // 두 번 다 저장하지 못한다. 아무것도 남지 않아야 한다.
   h.state.breakDb = ({ table }) => table === "finish_job";
   await h.tick();
@@ -312,7 +312,7 @@ test("저장한 뒤 답이 끊기거나 저장하지 못해도 글과 알림은 
 });
 
 test("도중에 멈춘 일은 실패로 적고 다시 한다", async () => {
-  await add({ repeat: "once", kind: "remind", title: "약", detail: "약", at_time: "08:00", run_date: "2030-01-01" });
+  await add({ repeat: "once", what: "say_text", title: "약", text: "약", at_time: "08:00", run_date: "2030-01-01" });
   await h.pool.query("update jobs set enabled = false, last_status = 'running', last_run_at = date_trunc('second', now()) - interval '20 minutes'");
   await h.tick();
   expect(await job()).toMatchObject({ enabled: true, last_status: "failed", last_error: "도중에 끊겼습니다." });
@@ -337,7 +337,7 @@ test("두 기기가 저마다 알림 내용을 받고, 켜기 전의 알림은 �
   await h.call("POST", "/push", { endpoint: DEVICE });
   await h.call("POST", "/push", { endpoint: second });
   await Promise.all([take(DEVICE), take(second)]);
-  await add({ repeat: "daily", kind: "remind", title: "약", detail: "약 드세요", at_time: "08:00" });
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약 드세요", at_time: "08:00" });
   await due();
   await h.tick();
   const both = await Promise.all([take(DEVICE), take(second)]);
@@ -365,7 +365,7 @@ test("푸시 서버가 멈췄으면 한 번 더 보내고, 못 보낸 것과 켠
   await h.call("POST", "/push", { endpoint: DEVICE });
   h.services.pushes = [];
   h.services.pushStatus = 503;
-  await add({ repeat: "daily", kind: "remind", title: "약", detail: "약", at_time: "08:00" });
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약", at_time: "08:00" });
   await due();
   await h.tick();
   expect(h.services.pushes).toHaveLength(2);
@@ -377,16 +377,16 @@ test("푸시 서버가 멈췄으면 한 번 더 보내고, 못 보낸 것과 켠
 });
 
 test("몇 분 뒤나 날짜 없는 한 번은 매일 되풀이되지 않는다", async () => {
-  expect((await add({ repeat: "once", kind: "remind", title: "a", detail: "a", after_minutes: 5 })).when).toMatch(/에 한 번$/);
+  expect((await add({ repeat: "once", what: "say_text", title: "a", text: "a", after_minutes: 5 })).when).toMatch(/에 한 번$/);
   const soon = await job();
   expect(soon.run_date).toMatch(/^\d{4}-\d\d-\d\d$/);
   expect((soon.next_run_at.getTime() - Date.now()) / 60_000).toBeCloseTo(5, 0);
   await h.pool.query("truncate jobs");
-  expect((await add({ repeat: "once", kind: "remind", title: "a", detail: "a", at_time: "08:00" })).when).toMatch(/에 한 번$/);
+  expect((await add({ repeat: "once", what: "say_text", title: "a", text: "a", at_time: "08:00" })).when).toMatch(/에 한 번$/);
   expect((await job()).run_date).not.toBeNull();
   await h.pool.query("truncate jobs");
-  expect((await add({ repeat: "weekly", kind: "remind", title: "a", detail: "a", at_time: "08:00" })).error).toContain("요일");
-  expect((await add({ kind: "remind", title: "a", detail: "a", at_time: "08:00" })).error).toContain("repeat");
+  expect((await add({ repeat: "weekly", what: "say_text", title: "a", text: "a", at_time: "08:00" })).error).toContain("요일");
+  expect((await add({ what: "say_text", title: "a", text: "a", at_time: "08:00" })).error).toContain("repeat");
 });
 
 test("없는 번호로 띄웠다고 해도 다음 알림을 건너뛰지 않는다", async () => {
@@ -398,7 +398,7 @@ test("없는 번호로 띄웠다고 해도 다음 알림을 건너뛰지 않는�
 });
 
 test("같은 때 시작한 다른 작업의 기록이 돌아와도 거기에 적지 않는다", async () => {
-  await add({ repeat: "daily", kind: "remind", title: "b", detail: "b", at_time: "08:00" });
+  await add({ repeat: "daily", what: "say_text", title: "b", text: "b", at_time: "08:00" });
   await due();
   await h.pool.query("insert into chats (user_id, title) values ($1, '남의 것')", [OWNER.id]);
   let calls = 0;
@@ -422,4 +422,38 @@ test("같은 때 시작한 다른 작업의 기록이 돌아와도 거기에 적
   expect(rows).toHaveLength(2);
   expect(rows.find((r) => r.input.twin).output.summary).toBe("그대로");
   expect(rows.find((r) => !r.input.twin).output.summary).not.toBe("대화에 남겼습니다.");
+});
+
+test("모델이 종류를 헷갈리면 바로잡을 말을 돌려주고, 메일 검색식은 서버가 만든다", async () => {
+  expect((await add({ repeat: "daily", at_time: "08:00", what: "say_text", title: "a", text: "오늘 일정과 날씨를 정리해서 알려 주세요." })).error).toContain("research_and_report");
+  expect((await add({ repeat: "interval", what: "watch_web", title: "a", task: "me/app" })).error).toContain("github_changes");
+  expect((await add({ repeat: "interval", what: "watch_web", title: "a", task: "madi 저장소 변동" })).error).toContain("github_changes");
+  expect((await add({ repeat: "interval", what: "new_mail", title: "a", text: "새 메일이 도착하면 알려 줘" })).saved).toBe(true);
+  expect((await job()).detail).toBe("in:inbox");
+  expect((await h.json("GET", "/jobs"))[0].detail).toBe("새 메일이 오면 알리기\n받은 메일 전체");
+  await h.pool.query("truncate jobs");
+  await add({ repeat: "interval", what: "new_mail", title: "a", mail_from: 'kim" OR in:anywhere', mail_words: "견적" });
+  expect((await job()).detail).toBe('in:inbox from:"kim  OR in:anywhere" "견적"');
+});
+
+test.each([
+  ["변동 없음", false], ["확인했습니다. 변동 없음.", false], ["\"변동이 없습니다.\"", false],
+  ["변동 없으나 결제 오류가 났습니다.", true], ["변동 없음. 다만 배송이 하루 늦어졌습니다.", true],
+])("변동 확인의 답 %s", async (answer, told) => {
+  await add({ repeat: "interval", what: "watch_web", title: "가격", task: "가격 확인" });
+  await h.pool.query(`update jobs set state = '{"last":"10만 원"}'`);
+  h.state.llm = () => ({ content: answer });
+  await due();
+  await h.tick();
+  expect(await jobMessages()).toHaveLength(told ? 1 : 0);
+});
+
+test("저장된 뒤 두 번 다 답을 잃어도 실패로 적지 않는다", async () => {
+  await add({ repeat: "daily", what: "say_text", title: "약", text: "약", at_time: "08:00" });
+  await due();
+  h.state.loseReply = ({ table }) => table === "finish_job";
+  await h.tick();
+  h.state.loseReply = () => false;
+  expect(await job()).toMatchObject({ last_status: "changed", fails: 0 });
+  expect(await jobMessages()).toHaveLength(1);
 });
