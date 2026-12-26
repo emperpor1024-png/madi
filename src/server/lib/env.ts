@@ -3,6 +3,7 @@ export interface Env {
   SUPABASE_PUBLISHABLE_KEY: string;
   SUPABASE_SECRET_KEY: string;
   MASTER_KEY: string;
+  LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
 /** 빠진 설정이 있으면 이름을 알려 준다. 값은 드러내지 않는다. */

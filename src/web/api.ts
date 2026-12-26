@@ -32,7 +32,7 @@ export const api = {
   login: (email: string, password: string) => json("POST", "/login", { email, password }),
   logout: () => json("POST", "/logout"),
   chats: () => json<Chat[]>("GET", "/chats"),
-  chat: (id: string) => json<{ messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
+  chat: (id: string) => json<{ working: boolean; messages: Message[]; approvals: Approval[] }>("GET", `/chats/${id}`),
   notes: () => json<Note[]>("GET", "/notes"),
   pending: () => json<Approval[]>("GET", "/approvals"),
   memories: () => json<Memory[]>("GET", "/memories"),
@@ -46,7 +46,7 @@ export const api = {
     json<ProviderState[]>("PUT", `/providers/${id}/model`, { model }),
 
   /** text가 없으면 마지막 말을 다시 처리한다. */
-  async send(input: { chatId?: string; text?: string }, onEvent: (event: ChatEvent) => void) {
+  async send(input: { chatId?: string; text?: string; requestId?: string }, onEvent: (event: ChatEvent) => void) {
     const response = await request("POST", "/chat", input);
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";

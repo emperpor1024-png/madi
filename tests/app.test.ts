@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { z } from "zod";
+import { Gate } from "../src/server/engine/gate";
+import { defineTool } from "../src/server/engine/tool";
 import { decrypt, encrypt } from "../src/server/lib/crypto";
+import { Db } from "../src/server/lib/db";
 import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
 import { SECRET } from "./support/supabase";
 
@@ -197,10 +201,9 @@ test("실행 중에 멈춘 승인은 다시 실행하지 않고 결과에 맞게
     return approvals[0];
   };
   expect((await stuck("succeeded")).status).toBe("done");
-  expect(await stuck("running")).toMatchObject({ status: "failed", error: expect.stringContaining("확인해 주세요") });
-  expect((await stuck(null)).status).toBe("failed");
+  expect(await stuck("running")).toMatchObject({ status: "unknown", error: expect.stringContaining("확인해 주세요") });
+  expect(await stuck(null)).toMatchObject({ status: "failed", error: expect.stringContaining("아무것도 실행하지 않았습니다") });
   expect(await count("notes")).toBe(1);
-  expect(Number((await h.pool.query("select count(*) from runs where status = 'running'")).rows[0].count)).toBe(0);
 
   await h.pool.query("delete from notes");
   const fresh = await requestDelete();
@@ -322,4 +325,106 @@ test("AI가 실패하면 이유를 남기고, 다시 시도하면 같은 말을 
   expect(retry.text).toContain("안녕하세요");
   const sent = h.state.llmRequests.at(-1)!.messages.filter((m) => m.role !== "system");
   expect(sent).toEqual([{ role: "user", content: "안녕" }]);
+});
+
+test("같은 대화에 동시에 온 요청은 하나만 처리한다", async () => {
+  const [{ id: chatId }] = await h.say("안녕");
+  script({ calls: [["save_note", { content: "한 번만" }]] }, { content: "적었습니다." });
+  const sent = await Promise.all([1, 2, 3, 4].map(() => h.call("POST", "/chat", { chatId, text: "적어 둬" })));
+  expect(sent.map((r) => r.status).sort()).toEqual([200, 409, 409, 409]);
+  expect(await count("notes")).toBe(1);
+  expect(await count("messages")).toBe(4);
+  expect((await h.json("GET", `/chats/${chatId}`)).working).toBe(false);
+
+  // 다시 시도를 연달아 눌러도 마찬가지다.
+  h.state.llm = () => new Response("bad", { status: 400 });
+  await h.say("또 적어 둬", chatId);
+  script({ calls: [["save_note", { content: "두 번째" }]] }, { content: "적었습니다." });
+  const retried = await Promise.all([1, 2, 3].map(() => h.call("POST", "/chat", { chatId })));
+  expect(retried.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  expect(await count("notes")).toBe(2);
+});
+
+test("같은 번호로 다시 보낸 말은 한 번만 처리한다", async () => {
+  const requestId = crypto.randomUUID();
+  const [{ id: chatId }] = await h.say("안녕", undefined, requestId);
+  expect(await h.say("안녕", undefined, requestId)).toEqual([{ t: "chat", id: chatId }]);
+  expect(h.state.llmRequests).toHaveLength(1);
+  expect(await count("chats")).toBe(1);
+  expect(await count("messages")).toBe(2);
+});
+
+test("처리하던 서버가 사라진 대화는 시간이 지나야 이어받을 수 있다", async () => {
+  const [{ id: chatId }] = await h.say("안녕");
+  await h.pool.query("insert into messages (user_id, chat_id, role, content) values ($1, $2, 'user', '끊긴 말')", [OWNER.id, chatId]);
+  await h.pool.query("update chats set turn_id = gen_random_uuid(), turn_until = now() + interval '1 minute' where id = $1", [chatId]);
+  expect((await h.json("GET", `/chats/${chatId}`)).working).toBe(true);
+  expect((await h.call("POST", "/chat", { chatId })).status).toBe(409);
+  await h.pool.query("update chats set turn_until = now() - interval '1 second' where id = $1", [chatId]);
+  expect((await h.json("GET", `/chats/${chatId}`)).working).toBe(false);
+  expect((await h.call("POST", "/chat", { chatId })).status).toBe(200);
+});
+
+test("권한을 빼앗긴 처리는 답을 남기지 않는다", async () => {
+  const [{ id: chatId }] = await h.say("안녕");
+  h.state.llm = async () => {
+    await h.pool.query("update chats set turn_id = gen_random_uuid() where id = $1", [chatId]);
+    return { content: "늦은 답" };
+  };
+  await h.say("질문", chatId);
+  expect((await h.pool.query("select 1 from messages where content = '늦은 답'")).rowCount).toBe(0);
+});
+
+test("고른 AI가 멈추면 도구 결과를 살려 다른 AI가 이어서 답한다", async () => {
+  await h.call("PUT", "/providers/gemini/key", { key: LLM_KEY });
+  await h.call("PUT", "/providers/gemini/model", { model: "gemini-3.8-flash" });
+  let calls = 0;
+  h.state.llm = (request) => {
+    if (!request.model.startsWith("gemini")) return { content: "대신 답합니다." };
+    return calls++ ? new Response("busy", { status: 503 }) : { calls: [["save_note", { content: "한 번" }]] };
+  };
+  const { message } = (await h.say("적어 둬")).at(-1);
+  expect(message.content).toBe("대신 답합니다.");
+  expect(message.meta.answeredBy).toBe("Groq");
+  expect(await count("notes")).toBe(1);
+  const passed = h.state.llmRequests.at(-1)!.messages;
+  expect(passed.some((m) => m.role === "tool" || m.tool_calls)).toBe(false);
+  expect(passed.at(-1)!.content).toContain("[도구 결과");
+
+  // 키가 거절된 것은 숨기지 않는다.
+  h.state.llm = (request) => request.model.startsWith("gemini") ? new Response("no", { status: 401 }) : { content: "x" };
+  expect((await h.say("안녕")).at(-1).message.meta.error).toContain("키를 거절");
+});
+
+test("로그인 시도가 너무 잦으면 막는다", async () => {
+  h.state.loginBlocked = true;
+  expect((await signIn()).status).toBe(429);
+  h.state.loginBlocked = false;
+  expect((await signIn()).status).toBe(200);
+});
+
+test("모름으로 마감된 뒤 늦게 끝난 실행은 실제 결과로 바로잡고, 다시 실행하지 않는다", async () => {
+  const [{ id: chatId }] = await h.say("안녕");
+  let sent = 0;
+  let midway = "";
+  const slow = defineTool({
+    name: "slow_send", description: "", label: "보내기", level: "external", input: z.object({}),
+    preview: async () => ({ title: "보내기", fields: [], confirm: "보내기" }),
+    async run() {
+      sent++;
+      await h.pool.query("update approvals set decided_at = now() - interval '5 minutes'");
+      midway = (await h.json("GET", `/chats/${chatId}`)).approvals[0].status;
+      expect((await h.call("POST", `/approvals/${id}/approve`)).status).toBe(409);
+      return { data: {}, outsideText: false, summary: "보냈습니다." };
+    },
+  });
+  const db = Db.asServer(h.env);
+  const gate = new Gate([slow], db, { userId: OWNER.id, db, secret: async () => null });
+  const asked = await gate.request("slow_send", "{}", { chatId, sawOutsideText: false });
+  if (asked.kind !== "approval") throw new Error(asked.kind);
+  const { id } = asked.approval;
+  const { approval } = await gate.approve(id);
+  expect(midway).toBe("unknown");
+  expect(approval).toMatchObject({ status: "done", error: null });
+  expect(sent).toBe(1);
 });

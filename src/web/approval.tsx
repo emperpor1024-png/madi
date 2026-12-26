@@ -4,7 +4,8 @@ import { api } from "./api";
 import { messageOf } from "./ui";
 
 const SETTLED: Record<string, string> = {
-  approved: "실행 결과를 확인하지 못했습니다",
+  approved: "실행하는 중",
+  unknown: "실행됐는지 알 수 없습니다",
   done: "승인함",
   failed: "승인했지만 실행하지 못했습니다",
   cancelled: "취소함",
@@ -17,6 +18,7 @@ export function ApprovalCard({ approval, onSettled }: {
   const [busy, setBusy] = useState<"approve" | "cancel" | null>(null);
   const [error, setError] = useState("");
   const { preview, status } = approval;
+  const shownError = error || approval.error;
   const expired = status === "pending" && new Date(approval.expires_at) < new Date();
   const open = status === "pending" && !expired;
 
@@ -40,7 +42,7 @@ export function ApprovalCard({ approval, onSettled }: {
           <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>
         ))}
       </dl>
-      {error && <p class="error" role="alert">{error}</p>}
+      {shownError && <p class="error" role="alert">{shownError}</p>}
       {open ? (
         <div class="actions">
           <button disabled={!!busy} onClick={() => decide("cancel")}>취소</button>

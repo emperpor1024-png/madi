@@ -1,4 +1,4 @@
-export type ApprovalStatus = "pending" | "approved" | "done" | "failed" | "cancelled";
+export type ApprovalStatus = "pending" | "approved" | "done" | "failed" | "cancelled" | "unknown";
 
 export interface Preview {
   title: string;
@@ -34,6 +34,8 @@ export interface MessageMeta {
   approvals?: string[];
   /** 남이 쓴 글(웹, 메일)을 읽고 쓴 답 */
   outside?: boolean;
+  /** 고른 AI가 응답하지 않아 대신 답한 AI */
+  answeredBy?: string;
   error?: string;
 }
 

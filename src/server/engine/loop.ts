@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { Approval, ToolTrace } from "../../shared/types";
 import type { Llm, LlmMessage, ToolSpec } from "../llm/client";
 import type { Gate } from "./gate";
@@ -14,6 +13,9 @@ interface Turn {
   llm: Llm;
   gate: Gate;
   tools: Tool[];
+  specs: ToolSpec[];
+  /** 처리 권한을 유지한다. 잃었으면 던진다. */
+  keepLease(): Promise<void>;
   chatId: string;
   messages: LlmMessage[];
   onTool(label: string): void;
@@ -25,23 +27,15 @@ interface Turn {
   taint: { outside: boolean };
 }
 
-export function toolSpecs(tools: Tool[]): ToolSpec[] {
-  return tools.map((tool) => {
-    const { $schema: _, ...parameters } = z.toJSONSchema(tool.input, { io: "input" });
-    return { type: "function", function: { name: tool.name, description: tool.description, parameters } };
-  });
-}
-
 /** 모델이 답을 낼 때까지 도구를 고르고 실행하기를 되풀이한다. */
 export async function runTurn(turn: Turn): Promise<string> {
   const messages = [...turn.messages];
-  const specs = toolSpecs(turn.tools);
   const { traces, approvals, taint } = turn;
   let calls = 0;
 
   for (let step = 0; ; step++) {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
-    const reply = await turn.llm.chat(messages, specs, allowTools);
+    const reply = await turn.llm.chat(messages, turn.specs, allowTools);
     if (!allowTools || !reply.tool_calls?.length) {
       return reply.content?.trim() || "답을 만들지 못했습니다. 다시 말씀해 주세요.";
     }
@@ -56,6 +50,7 @@ export async function runTurn(turn: Turn): Promise<string> {
         respond({ error: "이번 요청에서 쓸 수 있는 도구 횟수를 넘었습니다." });
         continue;
       }
+      await turn.keepLease();
       if (tool) turn.onTool(tool.label);
 
       const outcome = await turn.gate.request(call.function.name, call.function.arguments, {

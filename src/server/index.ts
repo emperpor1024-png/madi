@@ -1,8 +1,9 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { Approval, Chat, ChatEvent, Memory, Message, Note } from "../shared/types";
-import { answer, openTurn } from "./engine/chat";
+import { answer } from "./engine/chat";
 import { Gate } from "./engine/gate";
+import { openTurn } from "./engine/turn";
 import { login, logout, requireSession } from "./lib/auth";
 import { Db } from "./lib/db";
 import { type App, missingSettings } from "./lib/env";
@@ -14,6 +15,7 @@ const app = new Hono<App>().basePath("/api");
 
 app.use(async (c, next) => {
   c.header("cache-control", "no-store");
+  c.header("x-content-type-options", "nosniff");
   // 다른 사이트에서 보낸 변경 요청을 막는다. 쿠키의 SameSite=Strict와 함께 두 겹이다.
   if (!["GET", "HEAD"].includes(c.req.method) && c.req.header("origin") !== new URL(c.req.url).origin) {
     throw new UserError("허용되지 않은 요청입니다.", 403);
@@ -53,6 +55,9 @@ function services(c: Context<App>) {
 
 app.post("/login", async (c) => {
   const { email, password } = await body(c, z.object({ email: z.email(), password: z.string().min(1).max(200) }));
+  // 주소 기준으로만 센다. 계정 기준으로 세면 남이 일부러 틀려서 주인을 못 들어오게 할 수 있다.
+  const { success } = await c.env.LOGIN_LIMIT.limit({ key: c.req.header("cf-connecting-ip") ?? "unknown" });
+  if (!success) throw new UserError("시도가 너무 잦습니다. 1분 뒤에 다시 해 주세요.", 429);
   await login(c, email, password);
   return c.json({ ok: true });
 });
@@ -76,6 +81,8 @@ app.get("/chats", async (c) =>
 app.get("/chats/:id", async (c) => {
   const { db, gate } = services(c);
   const chat = `eq.${id(c)}`;
+  // 답보다 먼저 읽어야, 그사이 끝난 차례를 끊긴 것으로 잘못 보지 않는다.
+  const [turn] = await db.select<{ turn_until: string }>("chats", { select: "turn_until", id: chat });
   const [messages, approvals] = await Promise.all([
     db.select<Message>("messages", {
       select: "id,role,content,meta,created_at", chat_id: chat, order: "id.desc", limit: 100,
@@ -84,24 +91,26 @@ app.get("/chats/:id", async (c) => {
       select: "id,chat_id,tool,preview,status,error,expires_at", chat_id: chat, order: "created_at.desc", limit: 100,
     }),
   ]);
-  return c.json({ messages: messages.reverse(), approvals: await gate.closeStuck(approvals) });
+  const working = !!turn && Date.parse(turn.turn_until) > Date.now();
+  return c.json({ working, messages: messages.reverse(), approvals: await gate.closeStuck(approvals) });
 });
 
 app.post("/chat", async (c) => {
   const input = await body(c, z.object({
     chatId: z.uuid().optional(), text: z.string().trim().min(1).max(8000).optional(),
+    requestId: z.uuid().optional(),
   }));
   const deps = services(c);
-  const chatId = await openTurn(deps.db, input);
+  const turn = await openTurn(deps.db, input);
 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
   // 화면이 닫혀 쓰기가 실패해도 작업은 끝까지 간다.
   const emit = (event: ChatEvent) => void writer.write(encoder.encode(`${JSON.stringify(event)}\n`)).catch(() => undefined);
-  emit({ t: "chat", id: chatId });
+  emit({ t: "chat", id: turn.chatId });
   c.executionCtx.waitUntil(
-    answer(deps, { chatId, retry: !input.text }, emit).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
+    (turn.lease ? answer(deps, turn, emit) : Promise.resolve()).catch((error) => console.error(error)).finally(() => writer.close().catch(() => undefined)),
   );
   return c.body(readable, 200, { "content-type": "application/x-ndjson; charset=utf-8" });
 });

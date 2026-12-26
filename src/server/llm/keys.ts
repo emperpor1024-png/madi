@@ -3,6 +3,7 @@ import { decrypt, encrypt } from "../lib/crypto";
 import type { Db } from "../lib/db";
 import type { Env } from "../lib/env";
 import { UserError } from "../lib/errors";
+import type { LlmTarget } from "./client";
 import { PROVIDERS, provider } from "./providers";
 
 interface SecretRow {
@@ -38,13 +39,15 @@ export class KeyStore {
     return row ? this.open(row) : null;
   }
 
-  async activeLlm(): Promise<{ base: string; model: string; key: string }> {
-    const [row] = await this.server.select<SecretRow>("secrets", {
-      user_id: `eq.${this.userId}`, active: "eq.true",
-    });
-    const info = row && provider(row.provider);
-    if (!row || !info) throw new UserError("설정에서 AI 키를 먼저 넣어 주세요.");
-    return { base: info.base, model: row.model ?? info.models[0]!, key: await this.open(row) };
+  /** 고른 AI가 맨 앞이고, 키를 저장해 둔 나머지가 대신 쓸 순서로 뒤따른다. */
+  async llms(): Promise<LlmTarget[]> {
+    const rows = await this.server.select<SecretRow>("secrets", { user_id: `eq.${this.userId}`, order: "active.desc" });
+    const llms = rows.filter((row) => provider(row.provider)?.kind === "llm");
+    if (!llms.length) throw new UserError("설정에서 AI 키를 먼저 넣어 주세요.");
+    return Promise.all(llms.map(async (row) => {
+      const { base, label, models } = provider(row.provider)!;
+      return { base, label, model: row.model ?? models[0]!, key: await this.open(row) };
+    }));
   }
 
   async save(id: ProviderId, key: string): Promise<void> {

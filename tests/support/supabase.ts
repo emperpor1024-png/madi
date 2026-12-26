@@ -56,6 +56,7 @@ export async function fakeSupabase(pool: pg.Pool, account: { id: string; email: 
     const { select, order, limit, on_conflict, ...filters } = query;
     const where = Object.entries(filters).map(([column, filter]) => {
       const [, op, value] = filter.match(/^([a-z]+)\.(.*)$/s)!;
+      if (op === "in") return `${ident(column)} = any(${bind(value!.slice(1, -1).split(","))})`;
       return `${ident(column)} ${OPERATORS[op!]} ${bind(value)}`;
     });
     const tail = where.length ? ` where ${where.join(" and ")}` : "";

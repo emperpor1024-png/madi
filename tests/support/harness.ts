@@ -18,6 +18,7 @@ export async function startHarness() {
   const supabase = await fakeSupabase(postgres.pool, OWNER);
   const env: Env = {
     SUPABASE_URL: URL_BASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE, SUPABASE_SECRET_KEY: SECRET,
+    LOGIN_LIMIT: { limit: async () => ({ success: !state.loginBlocked }) },
     MASTER_KEY: btoa("0123456789abcdef0123456789abcdef"),
   };
   const state = {
@@ -25,6 +26,7 @@ export async function startHarness() {
     llmRequests: [] as LlmRequest[],
     outbound: 0,
     keyCheckStatus: 200,
+    loginBlocked: false,
   };
   const realFetch = globalThis.fetch;
 
@@ -84,8 +86,8 @@ export async function startHarness() {
   return {
     env, state, cookies, supabase, pool: postgres.pool, call,
     json: async (method: string, path: string, body?: object) => JSON.parse((await call(method, path, body)).text),
-    async say(text: string, chatId?: string) {
-      const { text: lines } = await call("POST", "/chat", { text, chatId });
+    async say(text: string, chatId?: string, requestId?: string) {
+      const { text: lines } = await call("POST", "/chat", { text, chatId, requestId });
       return lines.trim().split("\n").map((line) => JSON.parse(line));
     },
     async stop() {

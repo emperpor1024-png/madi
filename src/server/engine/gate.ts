@@ -97,22 +97,21 @@ export class Gate {
       const [run] = await this.server.select<{ id: string; status: string; error: string | null }>("runs", {
         select: "id,status,error", approval_id: `eq.${approval.id}`, ...mine,
       });
-      const patch = run?.status === "succeeded" ? { status: "done" }
-        : { status: "failed", error: run?.error ?? "실행 중에 끊겨 결과를 알 수 없습니다. 실제로 처리됐는지 확인해 주세요." };
+      const patch = !run ? { status: "failed", error: "시작하기 전에 끊겼습니다. 아무것도 실행하지 않았습니다." }
+        : run.status === "succeeded" ? { status: "done" }
+        : run.status === "failed" ? { status: "failed", error: run.error }
+        : { status: "unknown", error: "실행 중에 끊겨 결과를 알 수 없습니다. 실제로 처리됐는지 확인해 주세요." };
       const [closed] = await this.server.update<ApprovalRow>("approvals",
         { id: `eq.${approval.id}`, ...mine, status: "eq.approved", decided_at: `lt.${before}` }, patch);
       if (!closed) return approval;
-      if (run?.status === "running") {
-        await this.server.update("runs", { id: `eq.${run.id}`, ...mine },
-          { status: "failed", error: "실행 중에 끊겼습니다.", finished_at: new Date().toISOString() });
-      }
       return visible(closed);
     }));
   }
 
+  /** 승인을 따낸 실행 하나만 부른다. 그래서 상태를 따지지 않고 적어, 먼저 "모름"으로 마감됐어도 실제 결과로 바로잡는다. */
   private async settle(id: string, patch: object): Promise<Approval> {
     const [row] = await this.server.update<ApprovalRow>("approvals",
-      { id: `eq.${id}`, user_id: `eq.${this.base.userId}` }, patch);
+      { id: `eq.${id}`, user_id: `eq.${this.base.userId}` }, { error: null, ...patch });
     return visible(row!);
   }
 

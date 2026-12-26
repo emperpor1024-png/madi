@@ -5,8 +5,6 @@ import { ApprovalCard } from "./approval";
 import { Markdown } from "./markdown";
 import { Icon, messageOf } from "./ui";
 
-/** 답이 없는 말이 이보다 오래됐으면 처리가 끊긴 것으로 본다. */
-const GIVE_UP_MS = 90_000;
 const POLL_MS = 3_000;
 
 const EXAMPLES = [
@@ -19,10 +17,14 @@ export function ChatView({ chatId }: { chatId?: string }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [working, setWorking] = useState<string | null>(null);
+  /** 이 화면과 연결이 끊겼지만 서버가 아직 처리하고 있는지 */
+  const [away, setAway] = useState(false);
   const [error, setError] = useState("");
   // 새 대화가 만들어지면 주소가 바뀐다. 그때 이미 화면에 있는 내용을 다시 불러오지 않는다.
   const shown = useRef<string | undefined>(undefined);
   const end = useRef<HTMLDivElement>(null);
+  /** 보냈는지 불확실한 말. 같은 말을 다시 보내면 같은 번호를 써서 두 번 처리되지 않게 한다. */
+  const unsure = useRef<{ text: string; requestId: string } | null>(null);
 
   async function load(id: string) {
     try {
@@ -30,6 +32,7 @@ export function ChatView({ chatId }: { chatId?: string }) {
       if (shown.current !== id) return;
       setMessages(data.messages);
       setApprovals(data.approvals);
+      setAway(data.working);
       setError("");
     } catch (e) {
       setError(messageOf(e));
@@ -46,10 +49,10 @@ export function ChatView({ chatId }: { chatId?: string }) {
     if (chatId) void load(chatId);
   }, [chatId]);
 
-  // 앱을 나간 사이 연결이 끊겨도 서버는 잠시 더 일한다. 답이 올 때까지 확인하고, 오래되면 다시 시도하게 한다.
+  // 앱을 나간 사이 연결이 끊겨도 서버는 잠시 더 일한다. 답이 올 때까지 확인하고, 서버가 멈췄으면 다시 시도하게 한다.
   const last = messages.at(-1);
   const unanswered = last?.role === "user" && !working;
-  const stalled = unanswered && Date.now() - Date.parse(last.created_at) > GIVE_UP_MS;
+  const stalled = unanswered && !away;
   useEffect(() => {
     if (!unanswered || stalled || !chatId) return;
     const timer = setInterval(() => void load(chatId), POLL_MS);
@@ -79,11 +82,14 @@ export function ChatView({ chatId }: { chatId?: string }) {
       setMessages((list) => list.filter((m, i) => !(m.meta.error && i === list.length - 1)));
     }
     let current = shown.current;
+    if (text && unsure.current?.text !== text) unsure.current = { text, requestId: crypto.randomUUID() };
+    const requestId = text ? unsure.current!.requestId : undefined;
     let accepted = false;
     let finished = false;
     const onEvent = (event: ChatEvent) => {
       if (event.t === "chat") {
         accepted = true;
+        unsure.current = null;
         // 답을 기다리는 동안 다른 대화로 옮겼다면 화면을 건드리지 않는다.
         if (shown.current !== current) return;
         current = shown.current = event.id;
@@ -97,7 +103,7 @@ export function ChatView({ chatId }: { chatId?: string }) {
       else setMessages((list) => [...list, event.message]);
     };
     try {
-      await api.send({ chatId: current, text }, onEvent);
+      await api.send({ chatId: current, text, requestId }, onEvent);
     } catch (e) {
       if (!accepted && shown.current === current) {
         setError(messageOf(e));
@@ -171,10 +177,12 @@ const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "")
 function Trace({ message }: { message: Message }) {
   const tools = message.meta.tools ?? [];
   const sources = [...new Map(tools.flatMap((t) => t.sources ?? []).filter((s) => /^https?:/i.test(s.url)).map((s) => [s.url, s])).values()];
-  if (!tools.length) return null;
+  const { answeredBy } = message.meta;
+  if (!tools.length && !answeredBy) return null;
+  if (!tools.length) return <p class="trace">{answeredBy}가 대신 답했습니다</p>;
   return (
     <details class="trace">
-      <summary>{[...new Set(tools.map((t) => (t.ok ? t.label : `${t.label} 실패`)))].join(", ")}</summary>
+      <summary>{[...new Set(tools.map((t) => (t.ok ? t.label : `${t.label} 실패`)))].join(", ")}{answeredBy && `, ${answeredBy}가 대신 답함`}</summary>
       {sources.length > 0 && (
         <ul>{sources.map((s) => (
           <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a><span>{hostOf(s.url)}</span></li>
