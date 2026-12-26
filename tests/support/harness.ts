@@ -21,6 +21,7 @@ export async function startHarness() {
   const env: Env = {
     GOOGLE_CLIENT_ID: "google-id", GOOGLE_CLIENT_SECRET: "google-secret",
     SUPABASE_URL: URL_BASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE, SUPABASE_SECRET_KEY: SECRET,
+    VOICE_LIMIT: { limit: async () => ({ success: !state.voiceBlocked }) },
     LOGIN_LIMIT: { limit: async () => ({ success: !state.loginBlocked }) },
     MASTER_KEY: btoa("0123456789abcdef0123456789abcdef"),
   };
@@ -32,6 +33,9 @@ export async function startHarness() {
     loginBlocked: false,
     speech: " 내일 날씨 알려 줘 ",
     voiceStatus: 200,
+    voiceBlocked: false,
+    /** Whisper가 토막마다 알려 주는 확신 */
+    segments: undefined as { text: string; no_speech_prob: number; avg_logprob: number }[] | undefined,
     heard: null as FormData | null,
     /** DB 요청을 일부러 실패시킨다. */
     /** DB는 처리했는데 답이 오다가 끊긴다. */
@@ -64,7 +68,7 @@ export async function startHarness() {
     if (url.pathname.endsWith("/models")) return Response.json({ data: [] }, { status: state.keyCheckStatus });
     if (url.pathname.endsWith("/audio/transcriptions")) {
       state.heard = await request.formData();
-      return Response.json({ text: state.speech }, { status: state.voiceStatus });
+      return Response.json({ text: state.speech, segments: state.segments }, { status: state.voiceStatus });
     }
     const body = (await request.json()) as LlmRequest;
     state.llmRequests.push(body);

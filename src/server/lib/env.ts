@@ -7,6 +7,7 @@ export interface Env {
   MASTER_KEY_2?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  VOICE_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 

@@ -20,7 +20,18 @@ export function answerCall(heard: string, awake: boolean): { text: string; calle
   return { text: call ? heard.slice(call[0].length).trim() : awake && !NOISE.test(heard) ? heard : "", called: !!call };
 }
 
-/** 녹음을 글로 바꾼다. 녹음은 어디에도 남기지 않는다. */
+interface Heard {
+  text?: string;
+  segments?: { text: string; no_speech_prob?: number; avg_logprob?: number }[];
+}
+
+/** 말소리가 아닌 듯하거나 자신 없이 적은 토막은 버린다. 잡음을 "자비스"로 적는 일을 막는다. */
+function certain({ text, segments }: Heard): string {
+  const kept = segments?.filter((s) => (s.no_speech_prob ?? 0) < 0.6 && (s.avg_logprob ?? 0) > -1).map((s) => s.text).join("");
+  return (kept ?? text ?? "").trim();
+}
+
+/** 녹음을 글로 바꾼다. 실패해도 다른 업체로 넘기지 않는다. 녹음은 어디에도 남기지 않는다. */
 export async function transcribe(keys: KeyStore, request: Request, calling = false): Promise<string> {
   const type = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ending = TYPES[type];
@@ -36,14 +47,15 @@ export async function transcribe(keys: KeyStore, request: Request, calling = fal
     form.set("file", new File([audio], `voice.${ending}`, { type }));
     form.set("model", model);
     form.set("language", "ko");
-    form.set("response_format", "json");
+    // 확신을 알려 주는 형식은 Whisper만 된다.
+    form.set("response_format", id === "groq" ? "verbose_json" : "json");
     // 드문 이름을 알아듣게 미리 알려 준다. 시키는 말을 함께 적으면 잡음을 그 말로 적는 일이 있어 이름만 적는다.
     if (calling) form.set("prompt", "자비스");
     const response = await fetch(`${provider(id)!.base}/audio/transcriptions`, {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
     if (response?.ok) {
-      const text = ((await response.json()) as { text?: string }).text?.trim();
+      const text = certain((await response.json()) as Heard);
       if (!text && calling) return "";
       if (!text) throw new UserError("말을 알아듣지 못했습니다. 다시 말해 주세요.");
       return text.slice(0, 8000);
