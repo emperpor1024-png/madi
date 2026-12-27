@@ -84,6 +84,7 @@ export async function runTurn(turn: Turn): Promise<string> {
 
       const outcome = await turn.gate.request(call.function.name, call.function.arguments, {
         chatId: turn.chatId, sawOutsideText: taint.outside, sawPersonal: taint.personal, unattended: turn.unattended,
+        found: traces.filter((t) => t.tool === "web_search").flatMap((t) => t.sources ?? []),
       });
       const label = tool?.label ?? call.function.name;
       if (outcome.kind === "result") {

@@ -17,7 +17,10 @@ export const saveNote = defineTool({
     tags: z.array(z.string().max(30)).max(5).default([]).describe("찾기 쉬운 짧은 분류"),
   }),
   async run({ content, tags }, ctx) {
-    const note = await ctx.db.insert<Note>("notes", { content, tags, outside: ctx.sawOutsideText, personal: ctx.sawPersonal });
+    // 출처를 빠뜨리거나 지어내는 모델이 있다. 찾은 주소가 하나도 없으면 실제로 찾은 곳을 붙인다.
+    const text = !ctx.found.length || ctx.found.some(({ url }) => content.includes(url)) ? content
+      : `${content}\n\n찾아본 곳\n${ctx.found.slice(0, 5).map(({ title, url }) => `${title}\n${url}`).join("\n")}`;
+    const note = await ctx.db.insert<Note>("notes", { content: text, tags, outside: ctx.sawOutsideText, personal: ctx.sawPersonal });
     return { outsideText: false, data: { saved: true, id: note.id }, summary: "메모를 저장했습니다." };
   },
 });

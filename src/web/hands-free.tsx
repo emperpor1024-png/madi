@@ -5,7 +5,7 @@ import { type Answering, api, ApiError } from "./api";
 import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -55,6 +55,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 소리 내어 말할 때마다 올라간다. 새로 말하기 시작했으면 앞의 말은 끝난 뒤의 일을 하지 않는다. */
   const turn = useRef(0);
   const breakable = useRef(false);
+  /** 불렀는지 가리려고 보내는 중인 소리. 듣기를 그만두면 보내다가도 멈춘다. */
+  const sending = useRef<AbortController | null>(null);
   /** 지금 읽는 대답을 불러서 끊을 수 있는지 */
   const [canCall, setCanCall] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -110,7 +112,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 대답하는 중에 부르면 하던 말을 멈추고 다시 듣는다. */
   const breakIn = async (audio: Blob) => {
     const my = turn.current;
-    const called = await api.calls(audio).catch(() => false);
+    const { signal } = (sending.current = new AbortController());
+    const called = await api.calls(audio, signal).catch(() => false);
     if (!called || gone.current || !breakable.current || my !== turn.current) return;
     setAsked("");
     setAnswer("");
@@ -164,6 +167,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       }
     };
     void start();
+    fetchReadyMade();
     butler.wake();
     timer = setInterval(() => {
       const mic = ear.current;
@@ -180,6 +184,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     TOUCHES.forEach((type) => addEventListener(type, touch));
     return () => {
       gone.current = dead = true;
+      sending.current?.abort();
       clearInterval(timer);
       TOUCHES.forEach((type) => removeEventListener(type, touch));
       ear.current?.close();
@@ -197,7 +202,11 @@ export function HandsFree({ working, last, chat, onSay }: {
     ear.current?.open(false);
     if (awake) setPhase("writing");
     try {
-      const { text, called, answer } = await api.hear(audio, awake, now.current.chat());
+      // 이미 부른 뒤의 말은 시킨 일이므로 화면을 떠나도 끝까지 보낸다.
+      const cancel = awake ? null : (sending.current = new AbortController());
+      const { text, called, answer } = await api.hear(audio, awake, now.current.chat(), cancel?.signal);
+      // 답을 받기 시작했으면 끊지 않는다.
+      if (sending.current === cancel) sending.current = null;
       if (gone.current) return;
       // 그사이 말하는 화면을 닫았어도 서버는 이미 일을 시작했다. 대화에는 보여 준다.
       if (mine !== round.current) return void (answer && now.current.onSay(text, answer));
@@ -282,7 +291,7 @@ export function HandsFreeSetting() {
         <span class={on ? "on" : ""}>{on ? "켜짐" : "꺼짐"}</span>
         {canRecord && <button class="plain" onClick={() => { handsFree.save(!on); setOn(!on); }}>{on ? "끄기" : "켜기"}</button>}
       </div>
-      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Cloudflare로 보내고(안 되면 Groq이나 OpenAI), 부른 뒤의 말은 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
+      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Cloudflare로 보냅니다. 부른 뒤의 말은 Groq으로 보내고, Groq 키가 없으면 OpenAI로 보냅니다. 한쪽이 안 되면 다른 쪽으로 보냅니다. 마디에는 녹음을 남기지 않습니다.</p>
       {list.length > 0 && (
         <div class="head">
           <label>목소리 <select value={mine} onChange={(e) => { saveVoice(e.currentTarget.value); setMine(e.currentTarget.value); setHeight(pitch.mine()); void speak(SAMPLE); }}>

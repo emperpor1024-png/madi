@@ -5,6 +5,8 @@ import { provider } from "./llm/providers";
 
 const NAME = "자비스";
 const MAX_BYTES = 5_000_000;
+/** 부르는지 듣는 토막은 짧다. 이보다 크면 부른 것이 아니다. */
+const MAX_CALL_BYTES = 1_000_000;
 /** 앞의 것부터 키가 있으면 쓴다. */
 const HEARS = [["groq", "whisper-large-v3-turbo"], ["openai", "gpt-4o-mini-transcribe"]] as const;
 /** 형식은 파일 이름의 끝으로 알아본다. */
@@ -70,6 +72,7 @@ export async function transcribe(keys: KeyStore, request: Request, { ai, strict 
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BYTES) throw new UserError("녹음이 너무 깁니다. 짧게 나눠 말해 주세요.");
   const audio = await request.arrayBuffer();
   if (!audio.byteLength || audio.byteLength > MAX_BYTES) throw new UserError(audio.byteLength ? "녹음이 너무 깁니다. 짧게 나눠 말해 주세요." : "녹음된 것이 없습니다.");
+  if (calling && audio.byteLength > MAX_CALL_BYTES) return "";
 
   const ways = [() => byKey(keys, new File([audio], `voice.${ending}`, { type })), ...(ai ? [() => byCloudflare(ai, audio)] : [])];
   let failed: number | undefined;
@@ -102,21 +105,28 @@ async function byKey(keys: KeyStore, file: File): Promise<Tried> {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
     if (response?.ok) return { heard: (await response.json()) as Heard };
-    console.warn("voice", id, response?.status, (await response?.text().catch(() => ""))?.slice(0, 300));
+    // 응답 글에는 계정 번호 같은 것이 섞여 있어, 까닭을 아는 데 필요한 것만 남긴다.
+    const why = (await response?.text().catch(() => "")) ?? "";
+    console.warn("voice", id, response?.status, /"code":\s*"(\w+)"/.exec(why)?.[1], /\b(RPD|RPM|ASH|ASD)\b/.exec(why)?.[1]);
     return { status: response?.status ?? 502 };
   }
   return undefined;
 }
 
 async function byCloudflare(ai: NonNullable<Env["AI"]>, audio: ArrayBuffer): Promise<Tried> {
+  const since = Date.now();
   try {
     // 말소리가 아닐 확률을 늘 0으로 알려 주므로, 말소리가 아닌 데는 미리 걸러 달라고 한다.
     const heard = await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), language: "ko", initial_prompt: NAME, vad_filter: true });
+    // 하루 무료 몫을 얼마나 쓰는지 보려고 수만 남긴다.
+    const { transcription_info: info, usage } = heard as { transcription_info?: { duration?: number }; usage?: { neurons?: number } };
+    console.log("voice cloudflare", info?.duration, "s", usage?.neurons, "neurons", Date.now() - since, "ms");
     return { heard: heard as Heard };
   } catch (error) {
-    const why = String(error).slice(0, 300);
-    console.warn("voice cloudflare", why);
-    return { status: /neurons|limit|429|3036|3040/i.test(why) ? 429 : 502 };
+    // 3036은 하루 무료 몫을 다 쓴 것이고 3040은 잠깐 붐비는 것이다. 둘 다 기다리면 풀린다.
+    const code = /\b(\d{4}): /.exec(String(error))?.[1];
+    console.warn("voice cloudflare", code ?? (error as Error)?.name);
+    return { status: code === "3036" || code === "3040" || /free allocation/.test(String(error)) ? 429 : 502 };
   }
 }
 

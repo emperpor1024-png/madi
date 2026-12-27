@@ -138,11 +138,21 @@ test("도구를 골라 실행하고 결과로 답하며 기록을 남긴다", as
   const events = await h.say("주말 날씨 찾아서 적어 둬");
   expect(events.map((e) => e.t)).toEqual(["chat", "tool", "tool", "message"]);
   expect(events.at(-1).message.meta.tools[0].sources[0].url).toBe("https://weather.example/seoul");
-  expect((await h.json("GET", "/notes"))[0]).toMatchObject({ content: "토요일 맑음", tags: ["날씨"] });
+  // AI가 출처를 빠뜨리면 실제로 찾은 주소를 붙인다. 적었으면 그대로 둔다.
+  expect((await h.json("GET", "/notes"))[0]).toMatchObject({ content: expect.stringMatching(/^토요일 맑음\n\n찾아본 곳\n[\s\S]*https:\/\/weather\.example\/seoul/), tags: ["날씨"] });
   const { rows } = await h.pool.query("select tool, status from runs order by started_at");
   expect(rows).toEqual([{ tool: "web_search", status: "succeeded" }, { tool: "save_note", status: "succeeded" }]);
   // Gemini는 도구 호출에 붙은 서명을 그대로 돌려받아야 한다.
   expect(JSON.stringify(h.state.llmRequests[1]!.messages)).toContain("thought_signature");
+});
+
+test("출처 주소를 적은 메모와 웹을 찾지 않은 메모는 고치지 않는다", async () => {
+  const cited = "토요일 맑음 https://weather.example/seoul";
+  script({ calls: [["web_search", { query: "서울 날씨" }]] }, { calls: [["save_note", { content: cited }]] }, { content: "메모했습니다." });
+  await h.say("찾아서 적어 둬");
+  script({ calls: [["save_note", { content: "우유 사기" }]] }, { content: "메모했습니다." });
+  await h.say("우유 사기 적어 둬");
+  expect((await h.json("GET", "/notes")).slice(0, 2).map((n: { content: string }) => n.content)).toEqual(["우유 사기", cited]);
 });
 
 test("도구가 실패하면 원인을 기록하고 AI에게 알린다", async () => {
@@ -621,8 +631,8 @@ test("부르는지 듣는 데는 Cloudflare를, 시키는 말에는 Groq을 먼�
   await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
   await h.call("PUT", "/providers/groq/key", { key: LLM_KEY });
   const asked: { audio: string; vad_filter: boolean }[] = [];
-  let full = false;
-  h.env.AI = { run: async (_, input) => { asked.push(input as never); if (full) throw new Error("3036: you have used up your daily free allocation of 10,000 neurons"); return { text: "자비스" }; } };
+  let full = "";
+  h.env.AI = { run: async (_, input) => { asked.push(input as never); if (full) throw new Error(full); return { text: "자비스" }; } };
   h.state.speech = "자비스";
   h.state.heard = null;
   for (const mode of ["call", "break"]) expect(JSON.parse((await hear(mode)).text).called, mode).toBe(true);
@@ -631,15 +641,34 @@ test("부르는지 듣는 데는 Cloudflare를, 시키는 말에는 Groq을 먼�
 
   expect(JSON.parse((await hear("awake")).text).called).toBe(true);
   expect([asked.length, !!h.state.heard]).toEqual([2, true]);
+  for (const status of [429, 500]) {
+    h.state.voiceStatus = status;
+    expect(JSON.parse((await hear("awake")).text).called, String(status)).toBe(true);
+  }
+  expect(asked).toHaveLength(4);
   h.state.voiceStatus = 429;
-  expect(JSON.parse((await hear("awake")).text).called).toBe(true);
-  expect(asked).toHaveLength(3);
 
   // Cloudflare가 다 차면 Groq으로, 둘 다 차면 한도라고 알린다.
-  full = true;
+  full = "3036: you have used up your daily free allocation of 10,000 neurons";
   expect(await hear("call")).toMatchObject({ status: 429, text: expect.stringContaining("무료 한도") });
   h.state.voiceStatus = 200;
   expect(JSON.parse((await hear("call")).text).called).toBe(true);
+  // 크기 제한 같은 다른 실패는 한도로 알리지 않는다.
+  h.state.voiceStatus = 500;
+  full = "3006: request exceeds the 429 limit";
+  expect((await hear("call")).status).toBe(502);
+  // Groq 키가 있으면 OpenAI 키가 있어도 녹음을 거기로 보내지 않는다.
+  full = "";
+  await h.call("PUT", "/providers/openai/key", { key: LLM_KEY });
+  h.state.heard = null;
+  asked.length = 0;
+  expect(JSON.parse((await hear("awake")).text).called).toBe(true);
+  expect([h.state.heard!.get("model"), asked.length]).toEqual(["whisper-large-v3-turbo", 1]);
+  // 부르는 토막치고 너무 크면 어디로도 보내지 않는다.
+  const big = await h.call("POST", "/voice/call", new Blob([new Uint8Array(1_000_001)]), { "content-type": "audio/mp4" });
+  expect([JSON.parse(big.text).called, asked.length]).toEqual([false, 1]);
+  await h.call("DELETE", "/providers/openai/key");
+  h.state.voiceStatus = 200;
   delete h.env.AI;
 });
 

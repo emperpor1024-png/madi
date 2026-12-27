@@ -1,5 +1,7 @@
 import { piecesOf, tongueOf } from "../shared/butler";
 import { butler } from "./butler";
+import greeting from "./sounds/greeting.m4a";
+import interrupted from "./sounds/interrupted.m4a";
 
 export const canRecord = !!navigator.mediaDevices?.getUserMedia && "MediaRecorder" in window;
 
@@ -217,7 +219,9 @@ export const GREETING = "말씀하십시오.";
 /** 대답하는 중에 부르면 하는 말 */
 export const INTERRUPTED = "네, 말씀하세요.";
 /** 주인이 고른 집사 목소리로 미리 만들어 둔 것이라 바로 나온다. */
-const READY_MADE: Record<string, string> = { [GREETING]: "/greeting.m4a", [INTERRUPTED]: "/interrupted.m4a" };
+const READY_MADE: Record<string, string> = { [GREETING]: greeting, [INTERRUPTED]: interrupted };
+/** 처음 부를 때 받느라 늦지 않게 미리 받아 둔다. */
+export const fetchReadyMade = () => Object.values(READY_MADE).forEach((file) => void fetch(file).catch(() => undefined));
 export const isReadyMade = (text: string) => text in READY_MADE;
 let endFile: (() => void) | undefined;
 /** 파일로 만들어 둔 말을 낸다. 막혔으면 false */

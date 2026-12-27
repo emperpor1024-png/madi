@@ -123,7 +123,7 @@ async function work(env: Env, server: Db, job: Row, now: number): Promise<Result
   const keys = new KeyStore(env, server, job.user_id);
   const connections = new Connections(env, server, job.user_id);
   const base = { userId: job.user_id, db, secret: keys.reveal.bind(keys), access: connections.access.bind(connections) };
-  const ctx: ToolContext = { ...base, sawOutsideText: false, sawPersonal: false };
+  const ctx: ToolContext = { ...base, sawOutsideText: false, sawPersonal: false, found: [] };
   if (job.kind === "remind") return { text: job.detail };
   if (job.kind === "mail") return newMail(job, ctx, now);
   if (job.kind === "github") return newIssues(job, ctx, now);

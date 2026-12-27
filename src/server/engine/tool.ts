@@ -13,6 +13,8 @@ export interface ToolContext {
   access(id: ConnectionId): Promise<Access>;
   /** 이번 차례에 남이 쓴 글(웹, 메일)을 이미 읽었는지 */
   sawOutsideText: boolean;
+  /** 이번 차례에 웹에서 찾은 곳 */
+  found: Source[];
   /** 이 대화에 메일, 일정, GitHub 내용이 나왔는지 */
   sawPersonal: boolean;
   /** 승인받아 실행할 때만 있다. 밖에 남기는 고유 표시로 써서, 결과를 모를 때 정말 처리됐는지 찾는다. */

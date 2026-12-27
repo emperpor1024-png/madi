@@ -14,11 +14,12 @@ export function whenSignedOut(handler: () => void) {
   onSignedOut = handler;
 }
 
-async function request(method: string, path: string, body?: object | Blob): Promise<Response> {
+async function request(method: string, path: string, body?: object | Blob, signal?: AbortSignal): Promise<Response> {
   const response = await fetch(`/api${path}`, {
     method,
     headers: body instanceof Blob ? { "content-type": body.type } : body ? { "content-type": "application/json" } : undefined,
     body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
+    signal,
   }).catch(() => {
     throw new ApiError("연결되지 않았습니다. 인터넷 연결을 확인해 주세요.", 0);
   });
@@ -116,12 +117,12 @@ export const api = {
   },
 
   /** 대답을 읽는 중에 불렀는지 */
-  calls: async (audio: Blob): Promise<boolean> => (await (await request("POST", "/voice/break", audio)).json()).called,
+  calls: async (audio: Blob, signal: AbortSignal): Promise<boolean> => (await (await request("POST", "/voice/break", audio, signal)).json()).called,
 
   /** 들은 말. 시킨 말이면 서버가 이미 답하기 시작했으므로 answer로 나머지를 받는다. */
-  async hear(audio: Blob, awake: boolean, chatId?: string): Promise<{ text: string; called: boolean; answer?: Answering }> {
+  async hear(audio: Blob, awake: boolean, chatId?: string, signal?: AbortSignal): Promise<{ text: string; called: boolean; answer?: Answering }> {
     const query = new URLSearchParams({ requestId: crypto.randomUUID(), ...(chatId ? { chatId } : {}) });
-    const response = await request("POST", `/voice/${awake ? "awake" : "call"}?${query}`, audio);
+    const response = await request("POST", `/voice/${awake ? "awake" : "call"}?${query}`, audio, signal);
     if (response.headers.get("content-type")?.startsWith("application/json")) return response.json();
     const stream = events(response);
     const { value } = await stream.next();

@@ -7,7 +7,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
-  // 부르는지 듣는 받아쓰기에 쓴다. 무료는 하루 10,000뉴런(말소리 약 3시간 반)이고, 넘으면 돈을 내는 대신 막힌다.
+  // 부르는지 듣는 받아쓰기에 쓴다. 무료는 하루 10,000뉴런(1분에 46.63뉴런이니 계산으로는 말소리 약 3시간 반)이고, 넘으면 돈을 내는 대신 막힌다.
   "ai": { "binding": "AI" },
   "ratelimits": [
     { "name": "LOGIN_LIMIT", "namespace_id": "7230114", "simple": { "limit": 10, "period": 60 } },

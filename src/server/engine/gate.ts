@@ -23,11 +23,11 @@ export class Gate {
   constructor(
     private readonly tools: Tool[],
     private readonly server: Db,
-    private readonly base: Omit<ToolContext, "sawOutsideText" | "sawPersonal">,
+    private readonly base: Omit<ToolContext, "sawOutsideText" | "sawPersonal" | "found">,
   ) {}
 
-  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean; /** 바로 해도 되는 도구라도 카드를 만든다. */ cardOnly?: boolean }): Promise<Outcome> {
-    const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal };
+  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean; found?: Source[]; /** 바로 해도 되는 도구라도 카드를 만든다. */ cardOnly?: boolean }): Promise<Outcome> {
+    const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal, found: turn.found ?? [] };
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { kind: "error", message: `없는 도구입니다: ${name}` };
 
@@ -127,7 +127,7 @@ export class Gate {
   }
 
   private approved(row: ApprovalRow): ToolContext {
-    return { ...this.base, sawOutsideText: false, sawPersonal: false, approvalId: row.id, pinned: row.pinned ?? undefined };
+    return { ...this.base, sawOutsideText: false, sawPersonal: false, found: [], approvalId: row.id, pinned: row.pinned ?? undefined };
   }
 
   /** 멈춘 실행이 남긴 표시를 찾는다. 찾지 못했다고 실행되지 않은 것은 아니다. */

@@ -60,11 +60,17 @@ test("한마디도 소리 나지 않았으면 알린다", async () => {
 
 test("부르면 만들어 둔 소리로 대답하고, 그 소리가 막히면 기기 목소리로 말한다", async () => {
   const played: string[] = [];
-  let blocked = false;
+  let how: "plays" | "blocked" | "error" | "stuck" = "plays";
   vi.stubGlobal("Audio", class {
-    src = ""; onended?: () => void;
+    src = ""; onended?: () => void; onerror?: () => void;
     pause() {}
-    play() { if (blocked) return Promise.reject(new Error("NotAllowedError")); played.push(this.src); setTimeout(() => this.onended?.(), 800); return Promise.resolve(); }
+    play() {
+      if (how === "blocked") return Promise.reject(new Error("NotAllowedError"));
+      if (how === "error") setTimeout(() => this.onerror?.(), 50);
+      if (how !== "plays") return Promise.resolve();
+      played.push(this.src); setTimeout(() => this.onended?.(), 800);
+      return Promise.resolve();
+    }
   });
   vi.resetModules();
   const { speak, GREETING, INTERRUPTED } = await load();
@@ -74,11 +80,19 @@ test("부르면 만들어 둔 소리로 대답하고, 그 소리가 막히면 �
   const cut = speak(INTERRUPTED);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(await cut).toBe(true);
-  expect(played).toEqual(["/greeting.m4a", "/interrupted.m4a"]);
+  expect(played.map((file) => file.split("/").at(-1))).toEqual(["greeting.m4a", "interrupted.m4a"]);
   expect(read).toEqual([]);
-  blocked = true;
+  how = "blocked";
   const fallback = speak(GREETING);
   await vi.advanceTimersByTimeAsync(2_000);
   expect(await fallback).toBe(true);
   expect(read).toEqual([GREETING]);
+  // 파일이 없거나 깨졌을 때, 틀었는데 끝나지 않을 때
+  for (const [broken, ms] of [["error", 2_000], ["stuck", 5_000]] as const) {
+    how = broken;
+    const other = speak(INTERRUPTED);
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(await other, broken).toBe(true);
+    expect(read.at(-1), broken).toBe(INTERRUPTED);
+  }
 });
