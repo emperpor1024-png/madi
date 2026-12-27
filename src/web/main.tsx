@@ -43,6 +43,7 @@ function App() {
   return <ChatView listen={route === "/listen"} chatId={route.startsWith("/c/") ? route.slice(3) : undefined} />;
 }
 
+if (location.search) history.replaceState(null, "", `/${location.hash}`);
 render(<App />, document.getElementById("app")!);
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register("/sw.js");
@@ -56,7 +57,7 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
     // 저장된 옛 화면이 다시 나와도 끝없이 새로 열지 않게, 판마다 한 번만 한다.
     if (!next || next === mine || busy || sessionStorage.getItem("madi-next") === next) return;
     sessionStorage.setItem("madi-next", next);
-    location.reload();
+    location.replace(`/?new=${next}${location.hash}`);
   };
   document.addEventListener("visibilitychange", update);
   void update();

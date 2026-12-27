@@ -113,7 +113,7 @@ export const api = {
 
   /** 집사 목소리가 이 기기에서 켜졌는지만 서버 기록에 남긴다. */
   butler(what: { result: "on" | "slow" | "failed" | "crashed"; ms?: number; gpu?: boolean; why?: string }): void {
-    void request("POST", "/butler", what).catch(() => undefined);
+    void request("POST", "/butler", { ...what, build: import.meta.url.split("/").pop()!.slice(0, 40) }).catch(() => undefined);
   },
 
   /** 대답을 읽는 중에 불렀는지 */

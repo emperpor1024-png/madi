@@ -1,13 +1,14 @@
 // 화면 파일만 저장해 바로 열리게 한다. /api 응답은 개인 내용이므로 저장하지 않는다.
-const CACHE = "madi-shell-v2";
+const CACHE = "madi-shell-v3";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(replace()));
 
-/** 예전 판의 화면에는 스스로 바꾸는 코드가 없다. 저장된 것을 지우고, 열려 있는 화면을 새로 연다. */
+/** 예전 판의 화면은 스스로 바뀌지 못하고 남을 때가 있다. 저장된 것을 지우고, 열려 있는 화면을 새로 연다. */
 async function replace() {
   await self.clients.claim();
-  if (!(await caches.delete("madi-shell-v1"))) return;
+  const old = await Promise.all(["madi-shell-v1", "madi-shell-v2"].map((name) => caches.delete(name)));
+  if (!old.includes(true)) return;
   // 새 화면은 이 일이 끝나야 열리므로, 열리기를 기다리면 서로 기다리다 멈춘다.
   for (const client of await self.clients.matchAll({ type: "window" })) void client.navigate(client.url).catch(() => undefined);
 }
@@ -31,6 +32,8 @@ async function shell(event) {
     return response;
   });
   if (!saved) return fresh;
+  // 새 판이 있는 것을 알고 여는 것이면 늦어도 새 화면을 기다린다.
+  if (new URL(event.request.url).searchParams.has("new")) return fresh.catch(() => saved);
   event.waitUntil(fresh.catch(() => undefined));
   return Promise.race([fresh.catch(() => saved), new Promise((done) => setTimeout(done, WAIT_MS, saved))]);
 }

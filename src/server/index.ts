@@ -226,7 +226,7 @@ app.post("/sound", async (c) => {
   return c.json({ ok: true });
 });
 
-const ButlerReport = z.strictObject({ result: z.enum(["on", "slow", "failed", "crashed"]), ms: z.number().int().optional(), gpu: z.boolean().optional(), why: z.string().max(200).optional() });
+const ButlerReport = z.strictObject({ result: z.enum(["on", "slow", "failed", "crashed"]), ms: z.number().int().optional(), gpu: z.boolean().optional(), why: z.string().max(200).optional(), build: z.string().regex(/^[\w.-]{1,40}$/).optional() });
 // 집사 목소리가 어느 기기에서 왜 켜지지 않는지 찾으려고 남긴다.
 app.post("/butler", async (c) => {
   const report = ButlerReport.safeParse(await c.req.json().catch(() => null));
