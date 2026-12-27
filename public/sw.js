@@ -26,21 +26,25 @@ async function shell(event) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match("/");
   const fresh = fetch("/").then(async (response) => {
-    if (response.ok) {
-      const html = await response.clone().text();
-      const files = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
-      await cache.addAll(files);
-      await cache.put("/", response.clone());
-      for (const request of await cache.keys()) {
-        const { pathname } = new URL(request.url);
-        if (pathname !== "/" && !files.includes(pathname)) await cache.delete(request);
-      }
-    }
+    // 저장할 자리가 없어도 받은 화면은 보여 준다.
+    if (response.ok) await keep(cache, response.clone()).catch((error) => console.warn("shell", error));
     return response;
   });
   if (!saved) return fresh;
   event.waitUntil(fresh.catch(() => undefined));
   return Promise.race([fresh.catch(() => saved), new Promise((done) => setTimeout(done, WAIT_MS, saved))]);
+}
+
+/** 파일을 다 저장한 뒤에야 화면을 바꾼다. 도중에 실패하면 예전 화면과 그 파일이 그대로 남는다. */
+async function keep(cache, response) {
+  const html = await response.clone().text();
+  const files = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+  await cache.addAll(files);
+  await cache.put("/", response);
+  for (const request of await cache.keys()) {
+    const { pathname } = new URL(request.url);
+    if (pathname !== "/" && !files.includes(pathname)) await cache.delete(request);
+  }
 }
 
 async function asset(request) {

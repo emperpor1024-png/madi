@@ -105,7 +105,7 @@ export const api = {
   },
 
   /** 소리가 났는지만 서버 기록에 남긴다. 무슨 말이었는지는 보내지 않는다. */
-  sound(what: { heard: boolean; ms: number; letters: number; ready: boolean; voices: number; greeting: boolean; butler: string }): void {
+  sound(what: { heard: boolean; ms: number; letters: number; ready: boolean; voices: number; greeting: boolean; butler: string; mic: string }): void {
     const session = (navigator as { audioSession?: { type: string } }).audioSession?.type ?? "none";
     void request("POST", "/sound", { ...what, session, app: matchMedia("(display-mode: standalone)").matches, build: import.meta.url.split("/").pop()!.slice(0, 40) }).catch(() => undefined);
   },

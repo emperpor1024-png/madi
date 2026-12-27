@@ -66,6 +66,8 @@ export interface Ear {
   open(on: boolean, listenFor?: "call" | "talk" | "breakIn"): void;
   close(): void;
   running(): boolean;
+  /** iPhone이 마이크를 막아 두어 불러도 듣지 못하는지 */
+  muted(): boolean;
   /** 말하기 전에 마이크를 완전히 놓는다. 다시 open하면 새로 연다. */
   release(): Promise<void>;
   resume(): void;
@@ -195,6 +197,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
       await new Promise((done) => setTimeout(done, ROUTE_MS));
     },
     running: () => context.state === "running",
+    muted: () => !!stream.getAudioTracks()[0]?.muted,
     resume: () => void context.resume(),
   };
 }

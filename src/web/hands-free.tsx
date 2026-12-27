@@ -56,6 +56,7 @@ export function HandsFree({ working, last, chat, onSay }: {
   const breakable = useRef(false);
   /** 지금 읽는 대답을 불러서 끊을 수 있는지 */
   const [canCall, setCanCall] = useState(false);
+  const [muted, setMuted] = useState(false);
   /** 소리가 막혀 읽지 못한 대답. 누르면 읽는다. */
   const [unheard, setUnheard] = useState<(() => void) | null>(null);
   const [ready, setReady] = useState(soundReady);
@@ -99,7 +100,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
       sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
-    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: text === GREETING, butler: butler.now().t });
+    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: text === GREETING, butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -169,6 +170,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       if (!mic.running()) setPhase((p) => (p === "standby" || p === "awake" ? "blocked" : p));
       else setPhase((p) => (p === "blocked" ? "standby" : p));
       setReady(soundReady());
+      setMuted(mic.muted());
       if (awakeUntil.current && Date.now() > awakeUntil.current) wait(false);
     }, 500);
     // iPhone은 화면을 한 번 눌러야 소리를 내고 소리 크기를 재게 해 준다. 손가락을 댈 때가 아니라 뗄 때만 누른 것으로 친다.
@@ -241,7 +243,7 @@ export function HandsFree({ working, last, chat, onSay }: {
           {answer && <Markdown text={answer} />}
         </div>
         <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
-        <p role="status">{phase === "speaking" && !canCall ? "대답하는 중" : WORDS[phase]}</p>
+        <p role="status">{phase === "speaking" && (!canCall || muted) ? "대답하는 중" : WORDS[phase]}</p>
         <div class="row">
           {unheard && phase !== "speaking" && <button class="plain" onClick={() => { prime(); unheard(); }}>소리로 듣기</button>}
           {phase === "speaking" && <button class="plain" onClick={hush}>그만 읽기</button>}

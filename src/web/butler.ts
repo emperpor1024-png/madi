@@ -24,7 +24,7 @@ let speaker: AudioContext | undefined;
 let playing: AudioBufferSourceNode | undefined;
 let last = 0;
 /** 부르자마자 해야 하는 말은 켜질 때 미리 만들어 둔다. */
-const kept = new Map<string, AudioBuffer>();
+const kept = new Map<string, Promise<AudioBuffer | null>>();
 const waiting = new Map<number, (sound: AudioBuffer | null) => void>();
 const watchers = new Set<(state: ButlerState) => void>();
 
@@ -62,15 +62,17 @@ function hear(message: FromWorker) {
     api.butler({ result: message.ms <= TOO_SLOW_MS ? "on" : "slow", ms: message.ms, gpu: message.gpu });
     if (message.ms <= TOO_SLOW_MS) {
       become({ t: "on", ms: message.ms, gpu: message.gpu });
-      if (!kept.has(INTERRUPTED)) void create(INTERRUPTED);
+      void create(INTERRUPTED);
       return;
     }
     localStorage.removeItem(KEY);
     shut(`이 기기에서는 한마디에 ${(message.ms / 1000).toFixed(1)}초가 걸려 켜지 않았습니다.`);
   } else if (message.t === "made") {
+    const done = waiting.get(message.id);
+    if (!done) return;
     const sound = speaker!.createBuffer(1, message.sound.length, message.rate);
     sound.copyToChannel(message.sound, 0);
-    waiting.get(message.id)?.(sound);
+    done(sound);
     waiting.delete(message.id);
   } else if (message.id) {
     if (message.why !== "dropped") console.error("butler", message.why);
@@ -88,20 +90,29 @@ function hear(message: FromWorker) {
   }
 }
 
-const create = (text: string) => new Promise<AudioBuffer | null>((done) => {
-  const id = ++last;
-  waiting.set(id, (sound) => {
-    if (sound && text === INTERRUPTED) kept.set(text, sound);
-    done(sound);
+function create(text: string): Promise<AudioBuffer | null> {
+  const keep = text === INTERRUPTED;
+  const before = kept.get(text);
+  if (before) return before;
+  const making = new Promise<AudioBuffer | null>((done) => {
+    const id = ++last;
+    waiting.set(id, done);
+    worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text), keep } satisfies ToWorker);
   });
-  worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text) } satisfies ToWorker);
-});
+  if (keep) {
+    kept.set(text, making);
+    void making.then((sound) => { if (!sound) kept.delete(text); });
+  }
+  return making;
+}
 
 function open() {
   if (worker) return;
   become({ t: "getting", bytes: 0 });
   worker = new Worker(new URL("./butler-worker.ts", import.meta.url), { type: "module" });
-  worker.onmessage = ({ data }: MessageEvent<FromWorker>) => hear(data);
+  const mine = worker;
+  // 끈 뒤에 늦게 온 말은 듣지 않는다.
+  worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if (worker === mine) hear(data); };
   worker.onerror = (e) => hear({ t: "failed", why: e.message });
   worker.postMessage({ t: "load", files: FILES, cache: CACHE } satisfies ToWorker);
 }
@@ -160,23 +171,22 @@ export const butler = {
   /** 문장마다 소리를 미리 만들기 시작한다. 쓸 수 없으면 빈 배열이다. */
   make(sentences: string[]): Promise<AudioBuffer | null>[] {
     if (state.t !== "on" || speaker?.state !== "running") return [];
-    return sentences.map((text) => (kept.has(text) ? Promise.resolve(kept.get(text)!) : create(text)));
+    return sentences.map(create);
   },
   /** 소리를 냈으면 true */
   async play(making: Promise<AudioBuffer | null> | undefined, still: () => boolean): Promise<boolean> {
     const sound = making && await Promise.race([making, new Promise<null>((done) => setTimeout(done, PATIENCE_MS, null))]);
     if (!sound || !still()) return false;
-    await new Promise<void>((done) => {
+    return new Promise<boolean>((done) => {
       const source = playing = speaker!.createBufferSource();
       source.buffer = sound;
       source.connect(speaker!.destination);
       // 전화가 와서 소리가 멈추면 끝났다는 신호가 오지 않는다.
       // 그대로 두면 통화가 끝난 뒤 옛 말이 이어서 나오므로 소리도 끊는다.
-      const limit = setTimeout(() => { source.stop(); done(); }, sound.duration * 1000 + 2_000);
-      source.onended = () => { clearTimeout(limit); done(); };
+      const limit = setTimeout(() => { source.onended = null; source.stop(); done(speaker!.state === "running"); }, sound.duration * 1000 + 2_000);
+      source.onended = () => { clearTimeout(limit); done(true); };
       source.start();
     });
-    return true;
   },
   stop() {
     worker?.postMessage({ t: "drop", upTo: last } satisfies ToWorker);

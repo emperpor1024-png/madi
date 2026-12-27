@@ -9,7 +9,8 @@ const SPEED = 1.07;
 
 export type ToWorker =
   | { t: "load"; files: Record<File, Source>; cache: string }
-  | { t: "make"; id: number; text: string; tongue: Tongue }
+  /** keep면 하던 말을 멈춰도 마저 만든다. */
+  | { t: "make"; id: number; text: string; tongue: Tongue; keep: boolean }
   | { t: "drop"; upTo: number };
 export type FromWorker =
   | { t: "got"; bytes: number }
@@ -71,8 +72,9 @@ async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
   tell({ t: "ready", ms: Math.round(performance.now() - since), gpu });
 }
 
-async function make({ id, text, tongue }: Extract<ToWorker, { t: "make" }>) {
-  const made = id > dropped ? await engine?.(text, tongue, () => id <= dropped) : undefined;
+async function make({ id, text, tongue, keep }: Extract<ToWorker, { t: "make" }>) {
+  const stale = () => !keep && id <= dropped;
+  const made = stale() ? undefined : await engine?.(text, tongue, stale);
   if (made) tell({ t: "made", id, ...made }, [made.sound.buffer]);
   else tell({ t: "failed", id, why: "dropped" });
 }
