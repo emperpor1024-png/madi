@@ -7,11 +7,17 @@ const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCanc
   throw new Error(error.name === "NotAllowedError" ? "마이크가 막혀 있습니다. 브라우저의 사이트 설정에서 마이크를 허용해 주세요." : "마이크를 쓸 수 없습니다.");
 });
 
-/** 마이크를 켠 iPhone은 소리를 작게 하거나 귀에 대는 쪽으로 내보낼 때가 있다. 말하고 듣는 앱이라고 알려 스피커로 돌린다. */
-function useSpeaker() {
+/** iPad는 Mac이라고 한다. */
+export const onIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+/** iPhone은 마이크를 켜면 기기 목소리를 아주 작게 하거나 없앤다. 들을 때와 말할 때를 나눠 알려 준다. */
+function useSession(type: "playback" | "play-and-record") {
   const session = (navigator as { audioSession?: { type: string } }).audioSession;
-  try { if (session) session.type = "play-and-record"; } catch { /* 이 브라우저가 고르는 대로 둔다. */ }
+  try { if (onIphone && session) session.type = type; } catch { /* 이 브라우저가 고르는 대로 둔다. */ }
 }
+
+/** 마이크를 놓은 뒤 iPhone이 소리 길을 스피커로 되돌리는 데 걸리는 시간 */
+const ROUTE_MS = 450;
 
 const recordType = () => ["audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t));
 
@@ -60,17 +66,20 @@ export interface Ear {
   open(on: boolean, listenFor?: "call" | "talk" | "breakIn"): void;
   close(): void;
   running(): boolean;
+  /** 말하기 전에 마이크를 완전히 놓는다. 다시 open하면 새로 연다. */
+  release(): Promise<void>;
   resume(): void;
 }
 
 /** 마이크를 열어 두고 말소리가 날 때마다 그 한 토막을 넘긴다. */
 export async function openEar(on: { onLevel(level: number): void; onSpeech(): void; onHeard(audio: Blob): void; onEnd(): void }): Promise<Ear> {
+  useSession("play-and-record");
   let stream = await microphone();
-  useSpeaker();
   const type = recordType();
   const { context, level: measure, listen } = meterOf(stream);
   let mutedSince = 0;
   let renewing = false;
+  let released = false;
   let open = false;
   let closed = false;
   let mode: "call" | "talk" | "breakIn" = "call";
@@ -99,7 +108,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   };
 
   const timer = setInterval(() => {
-    if (!open || context.state !== "running") return;
+    if (!open || renewing || released || context.state !== "running") return;
     const now = Date.now();
     // 대답하는 중에 다시 열면 말이 끊길 수 있어, 다 말한 뒤에 연다.
     if (!stream.getAudioTracks()[0]?.muted || mode === "breakIn") mutedSince = 0;
@@ -143,9 +152,11 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     cut(false);
     stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
     try {
+      useSession("play-and-record");
       stream = await microphone();
       if (closed) return stream.getTracks().forEach((t) => t.stop());
-      useSpeaker();
+      released = false;
+      void context.resume();
       listen(stream);
       watch();
       stream.getTracks().forEach((t) => { t.enabled = open; });
@@ -165,26 +176,46 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
       const restart = open && value && (mode === "breakIn") !== (listenFor === "breakIn");
       mode = listenFor;
       if (restart && !closed) { cut(false); begin(); }
-      if (open === value || closed) return;
+      if (closed) return;
+      if (released) { open = value; if (value && !renewing) void renew(); return; }
+      if (open === value) return;
       open = value;
       stream.getTracks().forEach((t) => { t.enabled = value; });
       if (value) begin();
       else cut(false);
     },
     close,
+    async release() {
+      if (closed || renewing) return;
+      released = true;
+      open = false;
+      cut(false);
+      stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+      useSession("playback");
+      await new Promise((done) => setTimeout(done, ROUTE_MS));
+    },
     running: () => context.state === "running",
     resume: () => void context.resume(),
   };
 }
 
 let primed = false;
+/** 무음 스위치가 켜져 있어도 말소리가 나게, 말하기 직전에 소리 없는 파일을 튼다. 한 번 눌러서 튼 것이라야 나중에 혼자 틀 수 있다. */
+let opener: HTMLAudioElement | undefined;
+function openSpeaker() {
+  if (!onIphone) return;
+  opener ??= new Audio("/silent.wav");
+  opener.currentTime = 0;
+  void opener.play().catch(() => undefined);
+}
 /** 눌러서 소리를 풀었는지. 아니면 iPhone은 대답을 소리 없이 넘긴다. */
 export const soundReady = () => primed || !("speechSynthesis" in window);
 /** iPhone은 누른 순간에 한 번 소리를 내 봐야 그 뒤로 혼자 말할 수 있다. 정말 풀렸을 때만 풀린 것으로 친다. */
 export function prime() {
   butler.prime();
   if (soundReady()) return;
-  const test = new SpeechSynthesisUtterance(" ");
+  openSpeaker();
+  const test = new SpeechSynthesisUtterance("네");
   test.volume = 0;
   test.onstart = test.onend = () => { primed = true; };
   speechSynthesis.speak(test);
@@ -245,6 +276,7 @@ export function hush() {
 export async function speak(text: string): Promise<boolean> {
   if (!text) return true;
   hush();
+  openSpeaker();
   const mine = speaking;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
   const made = butler.make(sentences);

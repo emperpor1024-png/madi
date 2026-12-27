@@ -616,6 +616,16 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   expect((await hear("call")).status).toBe(401);
 });
 
+test("소리 기록에는 정해 둔 값만 받는다", async () => {
+  const report = { heard: true, ms: 1200, letters: 10, ready: true, voices: 2, session: "playback", app: true, build: "index-a1.js" };
+  await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
+  expect((await h.call("POST", "/sound", report)).status).toBe(200);
+  expect((await h.call("POST", "/sound", { ...report, text: "비밀" })).status).toBe(400);
+  h.cookies.clear();
+  expect((await h.call("POST", "/sound", report)).status).toBe(401);
+  await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
+});
+
 test("말로 시키면 글로 바꾼 그 요청에서 바로 답하고, 덜 생각하고 짧게 답하게 한다", async () => {
   const last = () => h.state.llmRequests.at(-1)! as unknown as { reasoning_effort?: string; messages: { content: string }[] };
   const say = async (speech: string, query: object) => {

@@ -5,7 +5,7 @@ import { type Answering, api, ApiError } from "./api";
 import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, hush, myVoice, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, hush, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -75,11 +75,18 @@ export function HandsFree({ working, last, chat, onSay }: {
     const mine = round.current;
     const my = ++turn.current;
     // 대답에 제 이름이 나오면 그 소리에 스스로 멈추게 되므로 듣지 않는다.
-    breakable.current = canBreak && !/자비스|jarvis/i.test(text);
+    // iPhone은 마이크가 켜져 있으면 기기 목소리가 들리지 않아, 말하는 동안 마이크를 놓는다.
+    breakable.current = canBreak && !onIphone && !/자비스|jarvis/i.test(text);
     ear.current?.open(breakable.current, "breakIn");
     setPhase("speaking");
     setUnheard(null);
+    if (onIphone) {
+      await ear.current?.release();
+      if (my !== turn.current || mine !== round.current) return;
+    }
+    const since = Date.now();
     const heard = await speak(text);
+    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -221,7 +228,7 @@ export function HandsFree({ working, last, chat, onSay }: {
           {answer && <Markdown text={answer} />}
         </div>
         <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
-        <p role="status">{WORDS[phase]}</p>
+        <p role="status">{phase === "speaking" && onIphone ? "대답하는 중" : WORDS[phase]}</p>
         <div class="row">
           {unheard && phase !== "speaking" && <button class="plain" onClick={() => { prime(); unheard(); }}>소리로 듣기</button>}
           {phase === "speaking" && <button class="plain" onClick={hush}>그만 읽기</button>}

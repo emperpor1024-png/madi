@@ -211,6 +211,18 @@ app.use("/voice/*", async (c, next) => {
   await next();
 });
 
+const Sound = z.strictObject({
+  heard: z.boolean(), ms: z.number().int(), letters: z.number().int(), ready: z.boolean(), voices: z.number().int(),
+  session: z.enum(["auto", "playback", "transient", "transient-solo", "ambient", "play-and-record", "none"]), app: z.boolean(), build: z.string().regex(/^[\w.-]{1,40}$/),
+});
+// 소리가 나지 않는 기기를 찾으려고, 말하려던 것이 실제로 읽혔는지만 기록에 남긴다.
+app.post("/sound", async (c) => {
+  const report = Sound.safeParse(await c.req.json().catch(() => null));
+  if (!report.success) throw new UserError("입력한 내용을 확인해 주세요.");
+  console.log("sound", JSON.stringify(report.data), /OS (\d+[_.]\d+)/.exec(c.req.header("user-agent") ?? "")?.[1] ?? "");
+  return c.json({ ok: true });
+});
+
 // 대답을 읽는 중에 불렀는지만 알려 준다. 제 목소리가 섞여 들리므로 들은 말로는 아무 일도 하지 않는다.
 app.post("/voice/break", async (c) => c.json({ called: calls(await transcribe(services(c).keys, c.req.raw, true)) }));
 

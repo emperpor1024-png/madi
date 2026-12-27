@@ -46,6 +46,14 @@ function App() {
 render(<App />, document.getElementById("app")!);
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register("/sw.js");
+  // iPhone은 앱을 닫아도 뒤에 살려 두었다가 옛 화면을 그대로 보여 준다. 돌아왔을 때 새 판이 있으면 바꾼다.
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    const html = await fetch("/", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+    const mine = import.meta.url.split("/").pop()!;
+    const busy = document.querySelector(".talk") || [...document.querySelectorAll("textarea")].some((t) => t.value);
+    if (html.includes("/assets/index-") && !html.includes(mine) && !busy) location.reload();
+  });
   // 알림을 눌렀다. 이미 그 대화를 보고 있으면 새 글이 보이도록 다시 읽는다.
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
     const hash = String(data.open).split("#")[1] ?? "/";

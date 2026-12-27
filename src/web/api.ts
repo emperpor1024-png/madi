@@ -104,6 +104,12 @@ export const api = {
     await follow(events(response), onEvent);
   },
 
+  /** 소리가 났는지만 서버 기록에 남긴다. 무슨 말이었는지는 보내지 않는다. */
+  sound(what: { heard: boolean; ms: number; letters: number; ready: boolean; voices: number }): void {
+    const session = (navigator as { audioSession?: { type: string } }).audioSession?.type ?? "none";
+    void request("POST", "/sound", { ...what, session, app: matchMedia("(display-mode: standalone)").matches, build: import.meta.url.split("/").pop()!.slice(0, 40) }).catch(() => undefined);
+  },
+
   /** 대답을 읽는 중에 불렀는지 */
   calls: async (audio: Blob): Promise<boolean> => (await (await request("POST", "/voice/break", audio)).json()).called,
 
