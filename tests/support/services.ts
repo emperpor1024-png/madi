@@ -41,6 +41,8 @@ export function fakeServices() {
     inbox: null as string[] | null, /** 받은 때(초) */ receivedAt: null as Record<string, number> | null, broken: [] as string[],
     /** 채우면 기본 이슈 목록 대신 쓴다. */
     issues: null as { number: number; title: string; state: string; updated_at: string; html_url: string }[] | null,
+    ranges: [] as string[],
+    rangeStatus: 206,
     pushes: [] as { host: string; auth: string; body: string }[], pushStatus: 201,
     posts: [] as { path: string; body: string; title?: string }[],
   };
@@ -175,6 +177,12 @@ export function fakeServices() {
           state.pushes.push({ host: url.hostname, auth: request.headers.get("authorization")!, body });
           return new Response(null, { status: state.pushStatus });
         });
+      }
+      // 큰 파일은 다른 주소로 넘겨주고, 거기서 조각을 준다.
+      if (url.hostname === "huggingface.co") return new Response(null, { status: 302, headers: { location: `https://cdn.hf.co${url.pathname}` } });
+      if (url.hostname === "cdn.hf.co") {
+        state.ranges.push(request.headers.get("range")!);
+        return new Response("piece", { status: state.rangeStatus });
       }
       if (url.hostname === "api.github.com") return github(request, url);
       if (["oauth2.googleapis.com", "www.googleapis.com"].includes(url.hostname)) return google(request, url);

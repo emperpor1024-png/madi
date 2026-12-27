@@ -64,6 +64,25 @@ test("끝내 끊기면 파일과 조각을 알리고, 다시 하면 받은 조�
   expect([it.asked, it.got]).toEqual([[3], body.length]);
 });
 
+test("Safari처럼 조각 대신 통째로 오면 마디 서버에서 조각을 받는다", async () => {
+  const it = net();
+  const relayed: string[] = [];
+  let direct = 0;
+  const source = { ...good, relay: "https://madi.test/api/butler/vector" };
+  await store(it.cache, source, () => undefined, {
+    rest: async () => undefined,
+    get: async (url) => {
+      if (!String(url).startsWith(source.relay)) { direct++; return new Response(body); }
+      const i = Number(String(url).split("/").at(-1));
+      relayed.push(String(url));
+      return new Response(body.slice(i * PIECE, (i + 1) * PIECE));
+    },
+  });
+  // 통째로 온다는 것을 알고 나면 그 파일은 곧바로 마디 서버에 청한다.
+  expect([direct, relayed.length]).toEqual([3, PIECES]);
+  expect(createHash("sha256").update(await load(it.cache, source)).digest("hex")).toBe(good.sha256);
+});
+
 test("바쁜 서버에는 다시 묻고, 없는 파일은 바로 그만둔다", async () => {
   const it = net();
   const whole = it.answer;

@@ -5,10 +5,16 @@ const MODEL = "https://huggingface.co/Supertone/supertonic-3/resolve/724fb5abbf5
 
 export type Part = "config" | "letters" | "voice" | "duration" | "text" | "vector" | "sound";
 export type File = "wasm" | Part;
-export interface Source { url: string; bytes?: number; sha256?: string }
+export interface Source {
+  url: string;
+  bytes?: number;
+  sha256?: string;
+  /** 조각을 주지 않는 브라우저가 대신 받을 마디 서버의 주소. 뒤에 조각 번호를 붙인다. */
+  relay?: string;
+}
 
 const from = (path: string, bytes: number, sha256: string) => ({ url: `${MODEL}/${path}`, bytes, sha256 });
-export const PARTS: Record<Part, Required<Source>> = {
+export const PARTS: Record<Part, Required<Omit<Source, "relay">>> = {
   config: from("onnx/tts.json", 8_253, "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"),
   letters: from("onnx/unicode_indexer.json", 277_676, "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f"),
   voice: from("voice_styles/M1.json", 291_748, "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b"),
@@ -28,7 +34,7 @@ export class BadFile extends Error {
 /** 큰 파일은 연결이 느려지다 끊기기 쉽다. 이만큼씩 받아 저장하고, 끊기면 그 조각만 다시 받는다. */
 export const PIECE = 4 * 1024 * 1024;
 const AT_ONCE = 3;
-const TRIES = 6;
+const TRIES = 8;
 /** 이만큼 한 바이트도 오지 않으면 끊긴 것으로 본다. */
 const STALLED_MS = 20_000;
 
@@ -36,7 +42,7 @@ type Store = Pick<Cache, "match" | "put" | "delete">;
 interface Net { get?: typeof fetch; rest?(ms: number): Promise<unknown> }
 
 const pieceUrl = (source: Source, i: number) => `${source.url}?piece=${i}`;
-const count = (source: Source) => Math.ceil((source.bytes ?? 1) / PIECE);
+export const count = (source: Source) => Math.ceil((source.bytes ?? 1) / PIECE);
 /** 저장한 이름이 어느 파일의 것인지 */
 export const fileOf = (kept: string) => kept.split("?piece=")[0]!;
 
@@ -48,15 +54,26 @@ export async function remove(cache: Store, source: Source): Promise<void> {
   for (let i = 0; i < count(source); i++) await cache.delete(pieceUrl(source, i));
 }
 
+/** 조각의 첫 바이트와 끝 바이트 */
+export const rangeOf = (source: Source, i: number) => ({ from: i * PIECE, to: Math.min((i + 1) * PIECE, source.bytes ?? 0) - 1 });
+/** 조각을 청했는데 통째로 온 파일 */
+const unranged = new WeakSet<Source>();
+
 async function fetchPiece(source: Source, i: number, get: typeof fetch): Promise<Uint8Array<ArrayBuffer>> {
   const whole = count(source) === 1;
-  const from = i * PIECE;
-  const to = Math.min(from + PIECE, source.bytes ?? 0) - 1;
+  const { from, to } = rangeOf(source, i);
+  const relayed = !whole && !!source.relay && unranged.has(source);
   const stop = new AbortController();
   let stalled = setTimeout(() => stop.abort(), STALLED_MS);
   try {
-    const response = await get(source.url, { signal: stop.signal, ...(whole ? {} : { headers: { range: `bytes=${from}-${to}` } }) });
-    if (response.status !== (whole ? 200 : 206) || !response.body) throw new BadFile("status", source, response.status);
+    const response = await get(relayed ? `${source.relay}/${i}` : source.url, { signal: stop.signal, ...(whole || relayed ? {} : { headers: { range: `bytes=${from}-${to}` } }) });
+    // Safari는 조각을 청해도 파일을 통째로(200) 받을 때가 있다. 큰 파일은 도중에 끊기므로 받지 않고 마디 서버에 조각을 청한다.
+    if (!whole && !relayed && response.status === 200 && source.relay && !response.headers.get("content-type")?.includes("text/html")) {
+      stop.abort();
+      unranged.add(source);
+      return await fetchPiece(source, i, get);
+    }
+    if (response.status !== (whole || relayed ? 200 : 206) || !response.body) throw new BadFile("status", source, response.status);
     // 와이파이 로그인 화면은 200으로 오기도 한다.
     if (response.headers.get("content-type")?.includes("text/html")) throw new BadFile("html", source, response.url);
     const chunks: Uint8Array<ArrayBuffer>[] = [];

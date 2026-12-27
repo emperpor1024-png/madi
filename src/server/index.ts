@@ -22,6 +22,7 @@ import { TOOLS } from "./tools";
 import { checkRoom, LABELS, mailText } from "./tools/jobs";
 import { addTodos, openTodos } from "./tools/todos";
 import { isDone } from "../shared/voice";
+import { count, PARTS, rangeOf, type Part } from "../shared/butler-files";
 import { answerCall, calls, transcribe } from "./voice";
 
 const app = new Hono<App>().basePath("/api");
@@ -232,6 +233,28 @@ app.post("/butler", async (c) => {
   if (!report.success) throw new UserError("입력한 내용을 확인해 주세요.");
   console.log("butler", JSON.stringify(report.data), /OS (\d+[_.]\d+)/.exec(c.req.header("user-agent") ?? "")?.[1] ?? "");
   return c.json({ ok: true });
+});
+
+// Safari가 조각으로 받지 못하는 목소리 파일을 대신 조각내 준다. 정해 둔 파일만 되고, 저장하지 않고 흘려보낸다.
+app.get("/butler/:part/:piece{[0-9]+}", async (c) => {
+  const source = Object.hasOwn(PARTS, c.req.param("part")) ? PARTS[c.req.param("part") as Part] : undefined;
+  const piece = Number(c.req.param("piece"));
+  if (!source || piece >= count(source)) throw new UserError("찾을 수 없습니다.", 404);
+  const { from, to } = rangeOf(source, piece);
+  const get = (url: string) => fetch(url, { headers: { range: `bytes=${from}-${to}` }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+  let response = await get(source.url);
+  // 넘겨주는 곳에도 조각을 청한다는 말을 그대로 전한다.
+  for (let hop = 0; hop < 3 && response.status >= 300 && response.status < 400; hop++) {
+    const next = new URL(response.headers.get("location") ?? "", source.url);
+    if (next.protocol !== "https:" || !/(^|\.)(huggingface\.co|hf\.co)$/.test(next.hostname)) break;
+    response = await get(next.href);
+  }
+  if (response.status !== 206) {
+    console.warn("butler file", c.req.param("part"), piece, response.status);
+    await response.body?.cancel();
+    throw new UserError("목소리 파일을 받지 못했습니다.", response.status === 429 ? 429 : 502);
+  }
+  return c.body(response.body!, 200, { "content-type": "application/octet-stream", "content-length": String(to - from + 1) });
 });
 
 // 대답을 읽는 중에 불렀는지만 알려 준다. 제 목소리가 섞여 들리므로 들은 말로는 아무 일도 하지 않는다.

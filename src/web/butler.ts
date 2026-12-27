@@ -1,10 +1,11 @@
 import wasm from "virtual:ort-wasm";
 import { tongueOf } from "../shared/butler";
-import { isKept, PARTS, type File, type Source } from "../shared/butler-files";
+import { isKept, PARTS, type File, type Part, type Source } from "../shared/butler-files";
 import { api } from "./api";
 import type { FromWorker, ToWorker } from "./butler-worker";
 
 const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...PARTS };
+for (const part of Object.keys(PARTS) as Part[]) FILES[part] = { ...PARTS[part], relay: new URL(`/api/butler/${part}`, location.href).href };
 const CACHE = "madi-butler-v2";
 const KEY = "madi-butler";
 /** 켜는 동안에만 남긴다. 다음에 열었을 때 남아 있으면 켜다가 앱이 꺼진 것이다. */
@@ -79,7 +80,8 @@ function hear(message: FromWorker) {
     if (!localStorage.getItem(HAD)) localStorage.removeItem(KEY);
     shut(/Error: (html|size|hash) /.test(message.why) ? "받은 파일이 올바르지 않아 저장하지 않았습니다. 다른 와이파이에서 다시 눌러 주세요."
       : /Quota/.test(message.why) ? "저장 공간이 모자라 멈췄습니다. 공간을 비우고 다시 눌러 주세요."
-      : /Error: (network|status) /.test(message.why) ? "연결이 끊겨 멈췄습니다. 받은 데까지는 남아 있으니 다시 누르면 이어서 받습니다."
+      : /Error: status /.test(message.why) ? "목소리 파일을 주는 서버가 거절했습니다. 잠시 뒤 다시 누르면 받은 데서 이어서 받습니다."
+      : /Error: network /.test(message.why) ? "연결이 끊겨 멈췄습니다. 받은 데까지는 남아 있으니 다시 누르면 이어서 받습니다."
       : "목소리를 켜지 못했습니다. 연결과 남은 저장 공간을 확인하고 다시 눌러 주세요.");
   }
 }
