@@ -1,5 +1,5 @@
 import wasm from "virtual:ort-wasm";
-import { INTERRUPTED, tongueOf } from "../shared/butler";
+import { tongueOf } from "../shared/butler";
 import { isKept, PARTS, type File, type Source } from "../shared/butler-files";
 import { api } from "./api";
 import type { FromWorker, ToWorker } from "./butler-worker";
@@ -23,8 +23,6 @@ let worker: Worker | undefined;
 let speaker: AudioContext | undefined;
 let playing: AudioBufferSourceNode | undefined;
 let last = 0;
-/** 부르자마자 해야 하는 말은 켜질 때 미리 만들어 둔다. */
-const kept = new Map<string, Promise<AudioBuffer | null>>();
 const waiting = new Map<number, (sound: AudioBuffer | null) => void>();
 const watchers = new Set<(state: ButlerState) => void>();
 
@@ -60,11 +58,7 @@ function hear(message: FromWorker) {
     localStorage.removeItem(STARTING);
     localStorage.setItem(HAD, "1");
     api.butler({ result: message.ms <= TOO_SLOW_MS ? "on" : "slow", ms: message.ms, gpu: message.gpu });
-    if (message.ms <= TOO_SLOW_MS) {
-      become({ t: "on", ms: message.ms, gpu: message.gpu });
-      void create(INTERRUPTED);
-      return;
-    }
+    if (message.ms <= TOO_SLOW_MS) return become({ t: "on", ms: message.ms, gpu: message.gpu });
     localStorage.removeItem(KEY);
     shut(`이 기기에서는 한마디에 ${(message.ms / 1000).toFixed(1)}초가 걸려 켜지 않았습니다.`);
   } else if (message.t === "made") {
@@ -90,21 +84,11 @@ function hear(message: FromWorker) {
   }
 }
 
-function create(text: string): Promise<AudioBuffer | null> {
-  const keep = text === INTERRUPTED;
-  const before = kept.get(text);
-  if (before) return before;
-  const making = new Promise<AudioBuffer | null>((done) => {
-    const id = ++last;
-    waiting.set(id, done);
-    worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text), keep } satisfies ToWorker);
-  });
-  if (keep) {
-    kept.set(text, making);
-    void making.then((sound) => { if (!sound) kept.delete(text); });
-  }
-  return making;
-}
+const create = (text: string) => new Promise<AudioBuffer | null>((done) => {
+  const id = ++last;
+  waiting.set(id, done);
+  worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text) } satisfies ToWorker);
+});
 
 function open() {
   if (worker) return;

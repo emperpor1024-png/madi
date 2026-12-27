@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Message } from "../shared/types";
 import { isDone } from "../shared/voice";
 import { type Answering, api, ApiError } from "./api";
-import { INTERRUPTED } from "../shared/butler";
 import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, hush, GREETING, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
 /** 잠깐 못 듣게 되면 이만큼 쉬고 다시 듣는다. */
 const REST_MS = 5_000;
+/** 한도는 1분 단위로 풀리기도 해서 조금 더 쉰다. */
+const LIMITED_MS = 20_000;
 const REOPEN_MS = 2_000;
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
 const FOLLOW_MS = 8_000;
@@ -26,11 +27,11 @@ export const handsFree = {
   },
 };
 
-type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting";
+type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting" | "limited";
 const WORDS: Record<Phase, string> = {
   opening: "마이크를 켜는 중", standby: "\"자비스\"라고 불러 주세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
   thinking: "생각하는 중", speaking: "대답하는 중. \"자비스\"라고 하면 멈춥니다", blocked: "화면을 한 번 눌러 주세요",
-  resting: "연결이 고르지 않아 잠시 뒤 다시 듣습니다",
+  resting: "연결이 고르지 않아 잠시 뒤 다시 듣습니다", limited: "음성 무료 한도에 걸려 잠시 뒤 다시 듣습니다",
 };
 
 /** 화면이 열려 있는 동안 "자비스"를 기다리고, 들은 일을 시키고, 답을 소리로 읽는다. */
@@ -92,7 +93,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     setCanCall(canBreak);
     setPhase("speaking");
     setUnheard(null);
-    if (text === GREETING) await release();
+    if (isReadyMade(text)) await release();
     if (my !== turn.current || mine !== round.current) return;
     const since = Date.now();
     const heard = await speak(text, {
@@ -100,7 +101,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
       sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
-    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: text === GREETING, butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
+    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -217,9 +218,10 @@ export function HandsFree({ working, last, chat, onSay }: {
       if (e instanceof ApiError && e.status === 409) return void (await say("앞의 일을 아직 하고 있습니다."));
       // 잠깐 끊기거나 1분 한도에 걸린 것이면 계속 듣는다. 키가 없는 것처럼 다시 해도 안 되는 일이면 끈다.
       if (!(e instanceof ApiError) || (e.status >= 400 && e.status < 500 && e.status !== 429)) return stop(messageOf(e));
-      setPhase("resting");
+      const limited = e.status === 429;
+      setPhase(limited ? "limited" : "resting");
       setTalking(false);
-      setTimeout(() => { if (mine === round.current) wait(false); }, REST_MS);
+      setTimeout(() => { if (mine === round.current) wait(false); }, limited ? LIMITED_MS : REST_MS);
     }
   }
 
@@ -280,7 +282,7 @@ export function HandsFreeSetting() {
         <span class={on ? "on" : ""}>{on ? "켜짐" : "꺼짐"}</span>
         {canRecord && <button class="plain" onClick={() => { handsFree.save(!on); setOn(!on); }}>{on ? "끄기" : "켜기"}</button>}
       </div>
-      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
+      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Cloudflare로 보내고(안 되면 Groq이나 OpenAI), 부른 뒤의 말은 Groq이나 OpenAI로 보내지만 마디에는 남기지 않습니다.</p>
       {list.length > 0 && (
         <div class="head">
           <label>목소리 <select value={mine} onChange={(e) => { saveVoice(e.currentTarget.value); setMine(e.currentTarget.value); setHeight(pitch.mine()); void speak(SAMPLE); }}>

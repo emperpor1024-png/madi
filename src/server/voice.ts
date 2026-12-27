@@ -1,7 +1,9 @@
+import type { Env } from "./lib/env";
 import { UserError } from "./lib/errors";
 import type { KeyStore } from "./llm/keys";
 import { provider } from "./llm/providers";
 
+const NAME = "자비스";
 const MAX_BYTES = 5_000_000;
 /** 앞의 것부터 키가 있으면 쓴다. */
 const HEARS = [["groq", "whisper-large-v3-turbo"], ["openai", "gpt-4o-mini-transcribe"]] as const;
@@ -48,8 +50,20 @@ function certain({ text, segments }: Heard, strict: boolean): string {
   return (kept ?? text ?? "").trim();
 }
 
-/** 녹음을 글로 바꾼다. strict면 말소리가 아닌 듯한 것은 모두 버린다. 실패해도 다른 업체로 넘기지 않는다. 녹음은 어디에도 남기지 않는다. */
-export async function transcribe(keys: KeyStore, request: Request, strict = false): Promise<string> {
+interface Ways {
+  ai: Env["AI"];
+  /** 말소리가 아닌 듯한 것은 모두 버린다. */
+  strict?: boolean;
+  /** 불렀는지 가리려고 늘 듣는 것 */
+  calling?: boolean;
+}
+
+/**
+ * 녹음을 글로 바꾼다. 녹음은 어디에도 남기지 않는다.
+ * Groq 무료는 하루 100번뿐이라, 말소리가 날 때마다 부르는지 가리는 데는 Cloudflare를 쓰고 Groq은 시키는 말에 아껴 둔다.
+ * 한쪽이 안 되면 다른 쪽으로 해 본다. 마디 서버가 Cloudflare에서 돌아 녹음은 어차피 거기를 지난다. OpenAI는 Groq 키가 없을 때만 쓴다.
+ */
+export async function transcribe(keys: KeyStore, request: Request, { ai, strict = false, calling = false }: Ways): Promise<string> {
   const type = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ending = TYPES[type];
   if (!ending) throw new UserError("이 브라우저의 녹음은 글로 바꿀 수 없습니다.");
@@ -57,27 +71,58 @@ export async function transcribe(keys: KeyStore, request: Request, strict = fals
   const audio = await request.arrayBuffer();
   if (!audio.byteLength || audio.byteLength > MAX_BYTES) throw new UserError(audio.byteLength ? "녹음이 너무 깁니다. 짧게 나눠 말해 주세요." : "녹음된 것이 없습니다.");
 
+  const ways = [() => byKey(keys, new File([audio], `voice.${ending}`, { type })), ...(ai ? [() => byCloudflare(ai, audio)] : [])];
+  let failed: number | undefined;
+  for (const way of calling ? ways.reverse() : ways) {
+    const result = await way();
+    if (result && "heard" in result) return certain(result.heard, strict).slice(0, 8000);
+    // 한도에 걸린 것이 하나라도 있으면 그렇게 알린다. 기다리면 풀리기 때문이다.
+    if (result) failed = failed === 429 ? 429 : result.status;
+  }
+  if (failed === undefined) throw new UserError("음성은 Groq이나 OpenAI 키가 있어야 쓸 수 있습니다. 설정에서 넣어 주세요.");
+  if (failed === 429) throw new UserError("음성 무료 한도에 걸렸습니다. 잠시 후 다시 해 주세요.", 429);
+  throw new UserError("말을 글로 바꾸지 못했습니다. 다시 해 주세요.", 502);
+}
+
+type Tried = { heard: Heard } | { status: number } | undefined;
+
+async function byKey(keys: KeyStore, file: File): Promise<Tried> {
   for (const [id, model] of HEARS) {
     const key = await keys.reveal(id);
     if (!key) continue;
     const form = new FormData();
-    form.set("file", new File([audio], `voice.${ending}`, { type }));
+    form.set("file", file);
     form.set("model", model);
     form.set("language", "ko");
     // 확신을 알려 주는 형식은 Whisper만 된다.
     form.set("response_format", id === "groq" ? "verbose_json" : "json");
     // 드문 이름을 알아듣게 미리 알려 준다. 시키는 말을 함께 적으면 잡음을 그 말로 적는 일이 있어 이름만 적는다.
-    form.set("prompt", "자비스");
+    form.set("prompt", NAME);
     const response = await fetch(`${provider(id)!.base}/audio/transcriptions`, {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
-    if (response?.ok) {
-      const text = certain((await response.json()) as Heard, strict);
-      return text.slice(0, 8000);
-    }
-    console.warn("voice", id, response?.status);
-    if (response?.status === 429) throw new UserError("음성을 너무 많이 썼습니다. 잠시 후 다시 해 주세요.", 429);
-    throw new UserError("말을 글로 바꾸지 못했습니다. 다시 해 주세요.", 502);
+    if (response?.ok) return { heard: (await response.json()) as Heard };
+    console.warn("voice", id, response?.status, (await response?.text().catch(() => ""))?.slice(0, 300));
+    return { status: response?.status ?? 502 };
   }
-  throw new UserError("음성은 Groq이나 OpenAI 키가 있어야 쓸 수 있습니다. 설정에서 넣어 주세요.");
+  return undefined;
+}
+
+async function byCloudflare(ai: NonNullable<Env["AI"]>, audio: ArrayBuffer): Promise<Tried> {
+  try {
+    // 말소리가 아닐 확률을 늘 0으로 알려 주므로, 말소리가 아닌 데는 미리 걸러 달라고 한다.
+    const heard = await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), language: "ko", initial_prompt: NAME, vad_filter: true });
+    return { heard: heard as Heard };
+  } catch (error) {
+    const why = String(error).slice(0, 300);
+    console.warn("voice cloudflare", why);
+    return { status: /neurons|limit|429|3036|3040/i.test(why) ? 429 : 502 };
+  }
+}
+
+function base64(audio: ArrayBuffer): string {
+  const bytes = new Uint8Array(audio);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(text);
 }

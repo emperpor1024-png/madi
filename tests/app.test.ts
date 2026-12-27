@@ -616,6 +616,33 @@ test("맨 앞에서 부른 말만 시킨 것으로 보고, 부르지 않은 말�
   expect((await hear("call")).status).toBe(401);
 });
 
+test("부르는지 듣는 데는 Cloudflare를, 시키는 말에는 Groq을 먼저 쓰고, 한도에 걸리면 다른 쪽으로 한다", async () => {
+  const hear = (mode: string) => h.call("POST", `/voice/${mode}`, new Blob([new Uint8Array([1, 2, 3])]), { "content-type": "audio/mp4" });
+  await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
+  await h.call("PUT", "/providers/groq/key", { key: LLM_KEY });
+  const asked: { audio: string; vad_filter: boolean }[] = [];
+  let full = false;
+  h.env.AI = { run: async (_, input) => { asked.push(input as never); if (full) throw new Error("3036: you have used up your daily free allocation of 10,000 neurons"); return { text: "자비스" }; } };
+  h.state.speech = "자비스";
+  h.state.heard = null;
+  for (const mode of ["call", "break"]) expect(JSON.parse((await hear(mode)).text).called, mode).toBe(true);
+  expect(h.state.heard).toBeNull();
+  expect(asked).toMatchObject([{ audio: "AQID", vad_filter: true }, { audio: "AQID" }]);
+
+  expect(JSON.parse((await hear("awake")).text).called).toBe(true);
+  expect([asked.length, !!h.state.heard]).toEqual([2, true]);
+  h.state.voiceStatus = 429;
+  expect(JSON.parse((await hear("awake")).text).called).toBe(true);
+  expect(asked).toHaveLength(3);
+
+  // Cloudflare가 다 차면 Groq으로, 둘 다 차면 한도라고 알린다.
+  full = true;
+  expect(await hear("call")).toMatchObject({ status: 429, text: expect.stringContaining("무료 한도") });
+  h.state.voiceStatus = 200;
+  expect(JSON.parse((await hear("call")).text).called).toBe(true);
+  delete h.env.AI;
+});
+
 test("소리 기록에는 정해 둔 값만 받는다", async () => {
   const report = { heard: true, ms: 1200, letters: 10, ready: true, voices: 2, session: "playback", app: true, build: "index-a1.js" };
   await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });

@@ -76,7 +76,7 @@ export async function runTurn(turn: Turn): Promise<string> {
       }
       if (tool?.needs && !turn.personalAllowed()) {
         traces.push({ tool: tool.name, label: tool.label, ok: false });
-        respond({ error: "고른 AI가 응답하지 않아 다른 AI가 대신 답하는 중이다. 메일, 일정, GitHub 내용은 이 AI에게 보내지 않는다. 잠시 후 다시 물어보거나 설정에서 바꾸라고 알린다." });
+        respond({ error: "고른 AI가 응답하지 않아 다른 AI가 대신 답하는 중이다. 메일, 일정, GitHub 내용은 이 AI에게 보내지 않는다. 잠시 후 다시 물어보거나 설정에서 바꾸라고 알린다. 저장소 이름이나 번호는 알려 줘도 쓸 수 없으니 묻지 않는다." });
         continue;
       }
       await turn.keepLease();

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-interface Made { t: string; id: number; text: string; keep: boolean; upTo: number }
+interface Made { t: string; id: number; text: string; upTo: number }
 /** 시험이 정한 순서로 대답하는 일꾼 */
 class FakeWorker {
   static all: FakeWorker[] = [];
@@ -41,7 +41,6 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const HELLO = "네, 말씀하세요.";
 const sound = (id: number) => ({ t: "made", id, sound: new Float32Array(100), rate: 200 });
 async function turnedOn() {
   const { butler } = await import("../src/web/butler");
@@ -50,19 +49,6 @@ async function turnedOn() {
   worker.tell({ t: "ready", ms: 500, gpu: true });
   return { butler, worker };
 }
-
-test("부르면 할 말은 한 번만 만들고, 다른 말을 멈춰도 버리지 않는다", async () => {
-  const { butler, worker } = await turnedOn();
-  butler.stop();
-  const [first] = butler.make([HELLO]);
-  const [second] = butler.make([HELLO]);
-  expect(worker.makes(HELLO)).toMatchObject([{ keep: true }]);
-  worker.tell(sound(worker.makes(HELLO)[0]!.id));
-  expect(await first).toBe(await second);
-  expect(await first).not.toBeNull();
-  butler.make(["다른 말입니다."]);
-  expect(worker.makes("다른 말입니다.")).toMatchObject([{ keep: false }]);
-});
 
 test("끈 뒤에 늦게 온 말은 새로 켠 것과 섞이지 않는다", async () => {
   const { butler, worker } = await turnedOn();
@@ -73,9 +59,8 @@ test("끈 뒤에 늦게 온 말은 새로 켠 것과 섞이지 않는다", async
   worker.tell({ t: "ready", ms: 1, gpu: true });
   expect([butler.now().t, created]).toEqual(["off", 0]);
   butler.turnOn();
-  const next = FakeWorker.all.at(-1)!;
-  next.tell({ t: "ready", ms: 500, gpu: true });
-  expect(next.makes(HELLO)).toHaveLength(1);
+  FakeWorker.all.at(-1)!.tell({ t: "ready", ms: 500, gpu: true });
+  expect(butler.now().t).toBe("on");
 });
 
 test("소리가 막혀 끝나지 않으면 읽은 것으로 치지 않는다", async () => {

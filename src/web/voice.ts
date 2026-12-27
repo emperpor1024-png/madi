@@ -212,17 +212,22 @@ function openSpeaker() {
   void opener.play().catch(() => undefined);
 }
 
-/** 부르면 하는 대답. 주인이 고른 집사 목소리로 미리 만들어 둔 것이라 바로 나온다. */
+/** 부르면 하는 대답 */
 export const GREETING = "말씀하십시오.";
-let endGreeting: (() => void) | undefined;
+/** 대답하는 중에 부르면 하는 말 */
+export const INTERRUPTED = "네, 말씀하세요.";
+/** 주인이 고른 집사 목소리로 미리 만들어 둔 것이라 바로 나온다. */
+const READY_MADE: Record<string, string> = { [GREETING]: "/greeting.m4a", [INTERRUPTED]: "/interrupted.m4a" };
+export const isReadyMade = (text: string) => text in READY_MADE;
+let endFile: (() => void) | undefined;
 /** 파일로 만들어 둔 말을 낸다. 막혔으면 false */
-function playGreeting(): Promise<boolean> {
+function playFile(file: string): Promise<boolean> {
   const player = opener ??= new Audio();
-  player.src = "/greeting.m4a";
+  player.src = file;
   return new Promise((resolve) => {
-    const end = (heard: boolean) => { clearTimeout(limit); player.onended = player.onerror = null; endGreeting = undefined; resolve(heard); };
+    const end = (heard: boolean) => { clearTimeout(limit); player.onended = player.onerror = null; endFile = undefined; resolve(heard); };
     const limit = setTimeout(() => { player.pause(); end(false); }, 3_000);
-    player.onended = endGreeting = () => end(true);
+    player.onended = endFile = () => end(true);
     player.onerror = () => end(false);
     player.play().catch(() => end(false));
   });
@@ -289,7 +294,7 @@ export function hush() {
   speaking++;
   butler.stop();
   opener?.pause();
-  endGreeting?.();
+  endFile?.();
   window.speechSynthesis?.cancel();
 }
 
@@ -301,7 +306,7 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
   if (!text) return true;
   hush();
   const mine = speaking;
-  if (text === GREETING && (await playGreeting() || mine !== speaking)) return true;
+  if (isReadyMade(text) && (await playFile(READY_MADE[text]!) || mine !== speaking)) return true;
   await butler.ready();
   if (mine !== speaking) return true;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);

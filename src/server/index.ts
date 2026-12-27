@@ -235,14 +235,15 @@ app.post("/butler", async (c) => {
 });
 
 // 대답을 읽는 중에 불렀는지만 알려 준다. 제 목소리가 섞여 들리므로 들은 말로는 아무 일도 하지 않는다.
-app.post("/voice/break", async (c) => c.json({ called: calls(await transcribe(services(c).keys, c.req.raw, true)) }));
+app.post("/voice/break", async (c) => c.json({ called: calls(await transcribe(services(c).keys, c.req.raw, { ai: c.env.AI, strict: true, calling: true })) }));
 
 // 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.
 // 시킨 말이면 화면에 돌려보냈다가 다시 받지 않고 바로 답하기 시작한다.
 app.post("/voice/:mode{call|awake}", async (c) => {
   const input = z.object({ chatId: z.uuid().optional(), requestId: z.uuid().optional() }).safeParse(c.req.query());
   if (!input.success) throw new UserError("입력한 내용을 확인해 주세요.");
-  const heard = answerCall(await transcribe(services(c).keys, c.req.raw), c.req.param("mode") === "awake");
+  const awake = c.req.param("mode") === "awake";
+  const heard = answerCall(await transcribe(services(c).keys, c.req.raw, { ai: c.env.AI, calling: !awake }), awake);
   if (!heard.text || isDone(heard.text)) return c.json(heard);
   return converse(c, { ...input.data, text: heard.text, spoken: true }, { t: "heard", ...heard });
 });

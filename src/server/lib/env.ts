@@ -7,6 +7,8 @@ export interface Env {
   MASTER_KEY_2?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Cloudflare가 돌리는 AI. 받아쓰기에만 쓴다. */
+  AI?: { run(model: string, input: object): Promise<unknown> };
   VOICE_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }

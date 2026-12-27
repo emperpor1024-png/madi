@@ -67,11 +67,14 @@ test("부르면 만들어 둔 소리로 대답하고, 그 소리가 막히면 �
     play() { if (blocked) return Promise.reject(new Error("NotAllowedError")); played.push(this.src); setTimeout(() => this.onended?.(), 800); return Promise.resolve(); }
   });
   vi.resetModules();
-  const { speak, GREETING } = await load();
+  const { speak, GREETING, INTERRUPTED } = await load();
   const spoken = speak(GREETING);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(await spoken).toBe(true);
-  expect(played).toEqual(["/greeting.m4a"]);
+  const cut = speak(INTERRUPTED);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(await cut).toBe(true);
+  expect(played).toEqual(["/greeting.m4a", "/interrupted.m4a"]);
   expect(read).toEqual([]);
   blocked = true;
   const fallback = speak(GREETING);

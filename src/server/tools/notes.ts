@@ -13,7 +13,7 @@ export const saveNote = defineTool({
   // "찾아서 적어 둬"가 되어야 하므로 막지 않고, 대신 어디서 온 글인지 남긴다.
   afterOutsideText: "allow",
   input: z.object({
-    content: z.string().min(1).max(20000).describe("메모 내용. 나중에 이것만 봐도 알 수 있게 쓴다."),
+    content: z.string().min(1).max(20000).describe("메모 내용. 나중에 이것만 봐도 알 수 있게 쓴다. 웹에서 찾은 것이면 https://로 시작하는 출처 주소를 그대로 함께 적는다."),
     tags: z.array(z.string().max(30)).max(5).default([]).describe("찾기 쉬운 짧은 분류"),
   }),
   async run({ content, tags }, ctx) {

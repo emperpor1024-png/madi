@@ -367,7 +367,7 @@ test("다른 AI로 넘길 수 없는 대화가 분당 한도에 걸리면 알려
   h.state.llm = () => steps.shift()!;
   const events = await h.say("메일 읽어 줘");
   expect(events.at(-1).message.content).toBe("견적 메일입니다.");
-  expect(events.some((e) => e.t === "tool" && e.label.includes("기다리는 중"))).toBe(true);
+  expect(events.some((e) => e.t === "tool" && e.label.includes("한도 대기"))).toBe(true);
   expect(new Set(h.state.llmRequests.map((r) => r.model)).size).toBe(1);
 
   // 오래 기다려야 하면 붙잡아 두지 않고 바로 알린다.

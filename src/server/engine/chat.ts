@@ -70,7 +70,7 @@ export async function answer(
     let policy = DEFAULT_SETTINGS.switch_ai;
     const llm = createLlm(targets, {
       beforeRequest: () => lease.keep(),
-      onWait: () => emit({ t: "tool", label: "AI 무료 한도가 풀리기를 기다리는 중" }),
+      onWait: () => emit({ t: "tool", label: "AI 무료 한도 대기" }),
       // 멈췄을 때만 읽어 외부 호출을 아낀다.
       async maySwitch() {
         const [row] = await db.select<Settings>("settings", { select: "switch_ai" });
