@@ -1,5 +1,5 @@
 import wasm from "virtual:ort-wasm";
-import { tongueOf } from "../shared/butler";
+import { INTERRUPTED, tongueOf } from "../shared/butler";
 import { isKept, PARTS, type File, type Source } from "../shared/butler-files";
 import { api } from "./api";
 import type { FromWorker, ToWorker } from "./butler-worker";
@@ -23,6 +23,8 @@ let worker: Worker | undefined;
 let speaker: AudioContext | undefined;
 let playing: AudioBufferSourceNode | undefined;
 let last = 0;
+/** 부르자마자 해야 하는 말은 켜질 때 미리 만들어 둔다. */
+const kept = new Map<string, AudioBuffer>();
 const waiting = new Map<number, (sound: AudioBuffer | null) => void>();
 const watchers = new Set<(state: ButlerState) => void>();
 
@@ -58,7 +60,11 @@ function hear(message: FromWorker) {
     localStorage.removeItem(STARTING);
     localStorage.setItem(HAD, "1");
     api.butler({ result: message.ms <= TOO_SLOW_MS ? "on" : "slow", ms: message.ms, gpu: message.gpu });
-    if (message.ms <= TOO_SLOW_MS) return become({ t: "on", ms: message.ms, gpu: message.gpu });
+    if (message.ms <= TOO_SLOW_MS) {
+      become({ t: "on", ms: message.ms, gpu: message.gpu });
+      if (!kept.has(INTERRUPTED)) void create(INTERRUPTED);
+      return;
+    }
     localStorage.removeItem(KEY);
     shut(`이 기기에서는 한마디에 ${(message.ms / 1000).toFixed(1)}초가 걸려 켜지 않았습니다.`);
   } else if (message.t === "made") {
@@ -81,6 +87,15 @@ function hear(message: FromWorker) {
       : "목소리를 켜지 못했습니다. 연결과 남은 저장 공간을 확인하고 다시 눌러 주세요.");
   }
 }
+
+const create = (text: string) => new Promise<AudioBuffer | null>((done) => {
+  const id = ++last;
+  waiting.set(id, (sound) => {
+    if (sound && text === INTERRUPTED) kept.set(text, sound);
+    done(sound);
+  });
+  worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text) } satisfies ToWorker);
+});
 
 function open() {
   if (worker) return;
@@ -145,11 +160,7 @@ export const butler = {
   /** 문장마다 소리를 미리 만들기 시작한다. 쓸 수 없으면 빈 배열이다. */
   make(sentences: string[]): Promise<AudioBuffer | null>[] {
     if (state.t !== "on" || speaker?.state !== "running") return [];
-    return sentences.map((text) => new Promise((done) => {
-      const id = ++last;
-      waiting.set(id, done);
-      worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text) } satisfies ToWorker);
-    }));
+    return sentences.map((text) => (kept.has(text) ? Promise.resolve(kept.get(text)!) : create(text)));
   },
   /** 소리를 냈으면 true */
   async play(making: Promise<AudioBuffer | null> | undefined, still: () => boolean): Promise<boolean> {

@@ -25,3 +25,6 @@ export function idsOf(text: string, tongue: Tongue, letters: number[]): number[]
 /** 너무 긴 문장은 늦게 나오므로 쉼표나 띄어쓰기에서 나눈다. */
 export const piecesOf = (sentence: string): string[] =>
   sentence.length <= 120 ? [sentence] : sentence.match(/.{40,119}[,、;:](?=\s|$)|.{1,120}(?=\s|$)|.{1,120}/gs)!.map((s) => s.trim()).filter(Boolean);
+
+/** 대답하는 중에 부르면 하는 말 */
+export const INTERRUPTED = "네, 말씀하세요.";

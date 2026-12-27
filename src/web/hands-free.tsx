@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Message } from "../shared/types";
 import { isDone } from "../shared/voice";
 import { type Answering, api, ApiError } from "./api";
+import { INTERRUPTED } from "../shared/butler";
 import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
@@ -53,6 +54,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 소리 내어 말할 때마다 올라간다. 새로 말하기 시작했으면 앞의 말은 끝난 뒤의 일을 하지 않는다. */
   const turn = useRef(0);
   const breakable = useRef(false);
+  /** 지금 읽는 대답을 불러서 끊을 수 있는지 */
+  const [canCall, setCanCall] = useState(false);
   /** 소리가 막혀 읽지 못한 대답. 누르면 읽는다. */
   const [unheard, setUnheard] = useState<(() => void) | null>(null);
   const [ready, setReady] = useState(soundReady);
@@ -74,18 +77,28 @@ export function HandsFree({ working, last, chat, onSay }: {
   const say = async (text: string, more = true, canBreak = false) => {
     const mine = round.current;
     const my = ++turn.current;
-    // 대답에 제 이름이 나오면 그 소리에 스스로 멈추게 되므로 듣지 않는다.
-    // iPhone은 마이크가 켜져 있으면 기기 목소리가 들리지 않아, 말하는 동안 마이크를 놓는다.
-    breakable.current = canBreak && !onIphone && !/자비스|jarvis/i.test(text);
-    ear.current?.open(breakable.current, "breakIn");
+    const listen = (on: boolean) => { breakable.current = on; ear.current?.open(on, "breakIn"); };
+    // 집사 목소리는 마이크를 켠 채로 낼 수 있다. iPhone은 기기 목소리만 마이크를 놓아야 들린다.
+    let released = false;
+    const release = async () => {
+      if (!onIphone || released) return;
+      released = true;
+      breakable.current = false;
+      setCanCall(false);
+      await ear.current?.release();
+    };
+    listen(false);
+    setCanCall(canBreak);
     setPhase("speaking");
     setUnheard(null);
-    if (onIphone) {
-      await ear.current?.release();
-      if (my !== turn.current || mine !== round.current) return;
-    }
+    if (text === GREETING) await release();
+    if (my !== turn.current || mine !== round.current) return;
     const since = Date.now();
-    const heard = await speak(text);
+    const heard = await speak(text, {
+      device: release,
+      // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
+      sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
+    });
     api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: text === GREETING, butler: butler.now().t });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
@@ -100,7 +113,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     setAsked("");
     setAnswer("");
     setTalking(true);
-    await say(GREETING);
+    await say(INTERRUPTED);
   };
   const leave = () => {
     round.current++;
@@ -228,7 +241,7 @@ export function HandsFree({ working, last, chat, onSay }: {
           {answer && <Markdown text={answer} />}
         </div>
         <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
-        <p role="status">{phase === "speaking" && onIphone ? "대답하는 중" : WORDS[phase]}</p>
+        <p role="status">{phase === "speaking" && !canCall ? "대답하는 중" : WORDS[phase]}</p>
         <div class="row">
           {unheard && phase !== "speaking" && <button class="plain" onClick={() => { prime(); unheard(); }}>소리로 듣기</button>}
           {phase === "speaking" && <button class="plain" onClick={hush}>그만 읽기</button>}

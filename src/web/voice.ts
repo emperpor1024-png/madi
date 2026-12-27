@@ -290,24 +290,34 @@ export function hush() {
   window.speechSynthesis?.cancel();
 }
 
-/** 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막혀 한마디도 내지 못했으면 false다. */
-export async function speak(text: string): Promise<boolean> {
+/**
+ * 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막혀 한마디도 내지 못했으면 false다.
+ * 문장마다 on.sentence를, 기기 목소리로 읽기 시작하기 전에 on.device를 부른다.
+ */
+export async function speak(text: string, on: { sentence?(sentence: string): void; device?(): Promise<void> } = {}): Promise<boolean> {
   if (!text) return true;
   hush();
   const mine = speaking;
   if (text === GREETING && (await playGreeting() || mine !== speaking)) return true;
-  openSpeaker();
   await butler.ready();
   if (mine !== speaking) return true;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
   const made = butler.make(sentences);
+  let device = false;
   for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
     if (mine !== speaking) return true;
+    on.sentence?.(sentence);
     if (await butler.play(made[i], () => mine === speaking)) continue;
     if (mine !== speaking || !("speechSynthesis" in window)) return true;
     // 늦거나 막혔으면 남은 문장은 기기 목소리로 읽는다. 문장마다 목소리가 오가지 않게 한다.
     if (made.length) { butler.stop(); made.length = 0; }
+    if (!device) {
+      device = true;
+      await on.device?.();
+      if (mine !== speaking) return true;
+      openSpeaker();
+    }
     if (await say(sentence)) { primed = true; continue; }
     // 한 문장이 막혔다고 뒤를 조용히 빠뜨리지 않는다. 남은 것을 한 번에 이어 읽어 본다.
     if (i && mine === speaking) {
