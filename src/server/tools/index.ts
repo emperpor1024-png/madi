@@ -56,7 +56,8 @@ const TOPICS: [RegExp, Tool[]][] = [
   [/할 ?일|해야|끝냈|투두/, [addTodo, listTodos, updateTodo]],
   [/메모|적어|노트|기억|취향|좋아하/, [saveNote, searchNotes, deleteNote, remember]],
   [/깃허브|깃헙|github|저장소|커밋|이슈|댓글/i, [githubRepos, githubList, githubRead, githubIssue, githubComment]],
-  [/알려 ?줘|알림|깨워|마다|매일|매주|자동/, [addJob, listJobs]],
+  // "날씨 알려 줘"는 지금 답하라는 말이다. 때나 조건이 함께 나올 때만 예약으로 본다.
+  [/알림|깨워|마다|매일|매주|자동|(?:에|전에|뒤에|후에|때|[가-힣]면) *(?:나한테 *)?(?:꼭 *)?알려/, [addJob, listJobs]],
 ];
 
 /**

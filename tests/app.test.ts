@@ -767,6 +767,10 @@ test("말로 시키면 글로 바꾼 그 요청에서 바로 답하고, 덜 생�
   await say("자비스 우유 사는 거 메모해 줘", { requestId: crypto.randomUUID() });
   expect(tools()).toEqual(expect.arrayContaining(["save_note", "search_notes"]));
   expect(tools()).not.toContain("add_job");
+  for (const [words, booked] of [["내일 서울 날씨 알려 줘", false], ["내일 세 시에 알려 줘", true], ["비 오면 알려 줘", true], ["매일 아침 날씨 정리해 줘", true]] as const) {
+    await say(`자비스 ${words}`, { requestId: crypto.randomUUID() });
+    expect(tools().includes("add_job"), words).toBe(booked);
+  }
   let step = 0;
   h.state.llm = () => [{ calls: [["more_tools", {}]] as [string, object][] }, { calls: [["add_todo", { items: [{ title: "우유" }] }]] as [string, object][] }, { content: "넣었습니다." }][step++]!;
   const bought = await say("자비스 우유 사는 거 넣어 놔", { requestId: crypto.randomUUID() });
