@@ -52,6 +52,20 @@ function certain({ text, segments }: Heard, strict: boolean): string {
   return (kept ?? text ?? "").trim();
 }
 
+/** 받아쓰기는 가끔 2~3초씩 걸린다. 이만큼 기다려도 안 오면 다른 쪽에도 함께 맡기고 먼저 온 것을 쓴다. */
+const HEDGE_MS = { call: 500, talk: 700 };
+/** 부르는지 듣다가 Groq에도 맡기는 횟수. 텔레비전 소리에 하루 100번을 다 쓰지 않게 한다. 서버가 새로 뜨면 다시 세므로 어림이다. */
+const HEDGES_PER_MINUTE = 4;
+const HEDGES_PER_DAY = 40;
+let hedged: number[] = [];
+
+function mayHedge(now = Date.now()): boolean {
+  hedged = hedged.filter((t) => t > now - 86_400_000);
+  if (hedged.length >= HEDGES_PER_DAY || hedged.filter((t) => t > now - 60_000).length >= HEDGES_PER_MINUTE) return false;
+  hedged.push(now);
+  return true;
+}
+
 interface Ways {
   ai: Env["AI"];
   /** 말소리가 아닌 듯한 것은 모두 버린다. */
@@ -74,20 +88,41 @@ export async function transcribe(keys: KeyStore, request: Request, { ai, strict 
   if (!audio.byteLength || audio.byteLength > MAX_BYTES) throw new UserError(audio.byteLength ? "녹음이 너무 깁니다. 짧게 나눠 말해 주세요." : "녹음된 것이 없습니다.");
   if (calling && audio.byteLength > MAX_CALL_BYTES) return "";
 
-  const ways = [() => byKey(keys, new File([audio], `voice.${ending}`, { type })), ...(ai ? [() => byCloudflare(ai, audio)] : [])];
-  let failed: number | undefined;
-  for (const way of calling ? ways.reverse() : ways) {
-    const result = await way();
-    if (result && "heard" in result) return certain(result.heard, strict).slice(0, 8000);
-    // 한도에 걸린 것이 하나라도 있으면 그렇게 알린다. 기다리면 풀리기 때문이다.
-    if (result) failed = failed === 429 ? 429 : result.status;
-  }
+  const ways: (() => Promise<Tried>)[] = [() => byKey(keys, new File([audio], `voice.${ending}`, { type })), ...(ai ? [() => byCloudflare(ai, audio)] : [])];
+  // 대답을 읽는 중에는 제 목소리 때문에 자주 보내므로 함께 맡기지 않는다.
+  const results = await firstHeard(calling ? ways.reverse() : ways, calling ? HEDGE_MS.call : HEDGE_MS.talk, () => !strict && (!calling || mayHedge()));
+  const heard = results.find((r) => r && "heard" in r);
+  if (heard && "heard" in heard) return certain(heard.heard, strict).slice(0, 8000);
+  // 한도에 걸린 것이 하나라도 있으면 그렇게 알린다. 기다리면 풀리기 때문이다.
+  const statuses = results.flatMap((r) => (r && "status" in r ? [r.status] : []));
+  const failed = statuses.includes(429) ? 429 : statuses.at(-1);
   if (failed === undefined) throw new UserError("음성은 Groq이나 OpenAI 키가 있어야 쓸 수 있습니다. 설정에서 넣어 주세요.");
   if (failed === 429) throw new UserError("음성 무료 한도에 걸렸습니다. 잠시 후 다시 해 주세요.", 429);
   throw new UserError("말을 글로 바꾸지 못했습니다. 다시 해 주세요.", 502);
 }
 
 type Tried = { heard: Heard } | { status: number } | undefined;
+
+/** 차례로 해 보되, 앞의 것이 늦으면 다음 것을 함께 시작한다. 하나라도 알아들으면 바로 끝난다. */
+function firstHeard(ways: (() => Promise<Tried>)[], patience: number, mayOverlap: () => boolean): Promise<Tried[]> {
+  return new Promise((resolve, reject) => {
+    const results: Tried[] = [];
+    let started = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      clearTimeout(timer);
+      const way = ways[started++];
+      if (!way) return;
+      if (started < ways.length) timer = setTimeout(() => { if (mayOverlap()) next(); }, patience);
+      way().then((result) => {
+        results.push(result);
+        if ((result && "heard" in result) || results.length === ways.length) { clearTimeout(timer); resolve(results); }
+        else if (results.length === started) next();
+      }, (error) => { clearTimeout(timer); reject(error); });
+    };
+    next();
+  });
+}
 
 async function byKey(keys: KeyStore, file: File): Promise<Tried> {
   for (const [id, model] of HEARS) {
@@ -101,10 +136,15 @@ async function byKey(keys: KeyStore, file: File): Promise<Tried> {
     form.set("response_format", id === "groq" ? "verbose_json" : "json");
     // 드문 이름을 알아듣게 미리 알려 준다. 시키는 말을 함께 적으면 잡음을 그 말로 적는 일이 있어 이름만 적는다.
     form.set("prompt", NAME);
+    const since = Date.now();
     const response = await fetch(`${provider(id)!.base}/audio/transcriptions`, {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
-    if (response?.ok) return { heard: (await response.json()) as Heard };
+    if (response?.ok) {
+      const heard = (await response.json()) as Heard;
+      console.log("voice", id, Date.now() - since, "ms");
+      return { heard };
+    }
     // 응답 글에는 계정 번호 같은 것이 섞여 있어, 까닭을 아는 데 필요한 것만 남긴다.
     const why = (await response?.text().catch(() => "")) ?? "";
     console.warn("voice", id, response?.status, /"code":\s*"(\w+)"/.exec(why)?.[1], /\b(RPD|RPM|ASH|ASD)\b/.exec(why)?.[1]);

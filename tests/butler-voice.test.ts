@@ -119,3 +119,29 @@ test("iPhone에서는 켜지 않고, 켜 두었던 표시와 받은 파일을 �
   butler.turnOn();
   expect([FakeWorker.all.length, butler.now().t, localStorage.getItem("madi-butler")]).toEqual([0, "off", null]);
 });
+
+test("답을 저장하는 사이에 만들기 시작한 소리를 그대로 쓰고, 첫마디는 쉼표까지만 먼저 만든다", async () => {
+  vi.stubGlobal("window", {});
+  const { worker } = await turnedOn();
+  const { speak, prepare, hush } = await import("../src/web/voice");
+  const text = "서울은 내일 맑고, 낮에는 5도입니다. 바람은 약합니다.";
+  prepare(text);
+  const made = worker.sent.filter((m) => m.t === "make") as (Made & { first: boolean })[];
+  expect(made.map((m) => [m.text, m.first])).toEqual([["서울은 내일 맑고,", true], ["낮에는 5도입니다.", false], ["바람은 약합니다.", false]]);
+  const started = vi.fn();
+  const spoken = speak(text, { started });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(worker.sent.filter((m) => m.t === "make")).toHaveLength(3);
+  expect(worker.sent.filter((m) => m.t === "drop" && m.upTo >= made[0]!.id)).toEqual([]);
+  made.forEach((m) => worker.tell(sound(m.id)));
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(await spoken).toBe(true);
+  expect([started.mock.calls.length, created]).toEqual([1, 3]);
+  // 그사이 멈췄으면 미리 만든 것은 버린다.
+  prepare(text);
+  hush();
+  expect(worker.sent.at(-1)).toMatchObject({ t: "drop", upTo: 6 });
+  void speak(text);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(worker.sent.filter((m) => m.t === "make")).toHaveLength(9);
+});

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ConnectionId } from "../../shared/types";
 import type { Tool } from "../engine/tool";
-import type { ToolSpec } from "../llm/client";
+import type { LlmMessage, ToolSpec } from "../llm/client";
 import { addEvent, editEvent, listEvents } from "./calendar";
 import { githubComment, githubIssue, githubList, githubRead, githubRepos } from "./github";
 import { addJob, listJobs } from "./jobs";
@@ -36,4 +36,36 @@ export function specsFor(connected: ConnectionId[], tools = TOOLS): ToolSpec[] {
     const { needs } = TOOLS[i]!;
     return tools.includes(TOOLS[i]!) && (!needs || connected.includes(needs));
   });
+}
+
+/** 짧은 목록에 없는 도구가 필요할 때 모델이 부른다. 부르면 나머지를 모두 준다. */
+export const MORE_TOOLS = "more_tools";
+const MORE: ToolSpec = {
+  type: "function",
+  function: {
+    name: MORE_TOOLS,
+    description: "메일, 일정, 할 일, 메모, 기억, GitHub, 정해진 때 알림처럼 지금 목록에 없는 일을 하거나 찾아야 할 때 부른다. 부르면 필요한 도구가 생긴다.",
+    parameters: { type: "object", properties: {} },
+  },
+};
+
+/** 이런 말이 나오면 곧바로 필요할 도구. 빗나가도 MORE_TOOLS로 얻을 수 있어 틀려도 못 하는 일은 없다. */
+const TOPICS: [RegExp, Tool[]][] = [
+  [/메일|이메일|편지|답장|초안|gmail/i, [searchMail, readMail, saveDraft, sendMail]],
+  [/일정|캘린더|약속|회의|미팅|예약|스케줄/, [listEvents, addEvent, editEvent]],
+  [/할 ?일|해야|끝냈|투두/, [addTodo, listTodos, updateTodo]],
+  [/메모|적어|노트|기억|취향|좋아하/, [saveNote, searchNotes, deleteNote, remember]],
+  [/깃허브|깃헙|github|저장소|커밋|이슈|댓글/i, [githubRepos, githubList, githubRead, githubIssue, githubComment]],
+  [/알려 ?줘|알림|깨워|마다|매일|매주|자동/, [addJob, listJobs]],
+];
+
+/**
+ * 말로 물으면 이야기에 나온 것의 도구만 보낸다. 도구 설명이 요청의 대부분이라, 다 보내면 늦고 무료 한도(1분 8,000토큰)에 두 번 만에 걸린다.
+ * 한 번이라도 나온 이야기는 이어서 물을 수 있으므로 읽을 대화를 모두 본다.
+ */
+export function briefSpecs(all: ToolSpec[], messages: LlmMessage[]): ToolSpec[] {
+  const talk = messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
+  const names = new Set([webSearch, ...TOPICS.filter(([words]) => words.test(talk)).flatMap(([, tools]) => tools)].map((t) => t.name));
+  const some = all.filter((spec) => names.has(spec.function.name));
+  return some.length < all.length ? [...some, MORE] : all;
 }

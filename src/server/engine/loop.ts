@@ -1,6 +1,7 @@
 import type { Approval, ToolTrace } from "../../shared/types";
 import type { Llm, LlmMessage, ToolSpec } from "../llm/client";
 import { UserError } from "../lib/errors";
+import { MORE_TOOLS } from "../tools";
 import type { Gate } from "./gate";
 import type { Tool } from "./tool";
 
@@ -15,6 +16,8 @@ interface Turn {
   gate: Gate;
   tools: Tool[];
   specs: ToolSpec[];
+  /** 처음에 줄여 보낸 안내와 도구의 전체. 모델이 MORE_TOOLS를 부르면 이것으로 바꾼다. */
+  whole?: { system: string; specs: ToolSpec[] };
   /** 처리 권한을 유지한다. 잃었으면 던진다. */
   keepLease(): Promise<void>;
   /** 지금 쓰는 AI에게 메일, 일정, GitHub 내용을 보여도 되는지 */
@@ -41,6 +44,7 @@ interface Turn {
 export async function runTurn(turn: Turn): Promise<string> {
   const messages = [...turn.messages];
   const { traces, approvals, taint } = turn;
+  let { specs, whole } = turn;
   let calls = 0;
   let nudged = false;
 
@@ -48,7 +52,7 @@ export async function runTurn(turn: Turn): Promise<string> {
     const allowTools = step < MAX_STEPS && calls < MAX_TOOL_CALLS;
     let reply;
     try {
-      reply = await turn.llm.chat(messages, turn.specs, allowTools);
+      reply = await turn.llm.chat(messages, specs, allowTools);
     } catch (error) {
       // 카드는 이미 만들어졌다. 마무리 말을 못 받았다고 실패로 보이면 사용자가 같은 일을 또 시킨다.
       if (!approvals.length || !(error instanceof UserError)) throw error;
@@ -72,6 +76,15 @@ export async function runTurn(turn: Turn): Promise<string> {
       const respond = (value: unknown) =>
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(value).slice(0, MAX_RESULT_CHARS) });
 
+      if (call.function.name === MORE_TOOLS && turn.whole) {
+        if (whole) {
+          messages[0] = { role: "system", content: whole.system };
+          specs = whole.specs;
+          whole = undefined;
+        }
+        respond({ ok: true, note: "이제 모든 도구를 쓸 수 있다. 맞는 것을 바로 부른다." });
+        continue;
+      }
       if (++calls > MAX_TOOL_CALLS) {
         respond({ error: "이번 요청에서 쓸 수 있는 도구 횟수를 넘었습니다." });
         continue;

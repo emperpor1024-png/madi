@@ -87,10 +87,10 @@ function hear(message: FromWorker) {
   }
 }
 
-const create = (text: string) => new Promise<AudioBuffer | null>((done) => {
+const create = (text: string, first: boolean) => new Promise<AudioBuffer | null>((done) => {
   const id = ++last;
   waiting.set(id, done);
-  worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text) } satisfies ToWorker);
+  worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text), first } satisfies ToWorker);
 });
 
 function open() {
@@ -160,10 +160,10 @@ export const butler = {
   /** 문장마다 소리를 미리 만들기 시작한다. 쓸 수 없으면 빈 배열이다. */
   make(sentences: string[]): Promise<AudioBuffer | null>[] {
     if (state.t !== "on" || speaker?.state !== "running") return [];
-    return sentences.map(create);
+    return sentences.map((text, i) => create(text, i === 0));
   },
   /** 끝까지 냈다는 신호를 받았을 때만 true. 멈추라고 해서 멈춘 것도 끝난 것으로 온다. */
-  async play(making: Promise<AudioBuffer | null> | undefined, still: () => boolean): Promise<boolean> {
+  async play(making: Promise<AudioBuffer | null> | undefined, still: () => boolean, started?: () => void): Promise<boolean> {
     const sound = making && await Promise.race([making, new Promise<null>((done) => setTimeout(done, PATIENCE_MS, null))]);
     if (!sound || !still()) return false;
     return new Promise<boolean>((done) => {
@@ -175,10 +175,12 @@ export const butler = {
       const limit = setTimeout(() => { source.onended = null; source.stop(); done(false); }, sound.duration * 1000 + 2_000);
       source.onended = () => { clearTimeout(limit); done(true); };
       source.start();
+      started?.();
     });
   },
-  stop() {
-    worker?.postMessage({ t: "drop", upTo: last } satisfies ToWorker);
+  /** keep이면 만들고 있는 것은 두고 나오던 소리만 끊는다. */
+  stop(keep = false) {
+    if (!keep) worker?.postMessage({ t: "drop", upTo: last } satisfies ToWorker);
     playing?.stop();
     playing = undefined;
   },

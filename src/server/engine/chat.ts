@@ -5,14 +5,17 @@ import { publicMessage, UserError } from "../lib/errors";
 import { createLlm, type LlmMessage } from "../llm/client";
 import type { KeyStore } from "../llm/keys";
 import { recall } from "../memory/store";
-import { specsFor, TOOLS } from "../tools";
+import { briefSpecs, specsFor, TOOLS } from "../tools";
 import type { Gate } from "./gate";
 import { runTurn } from "./loop";
-import { systemPrompt, withClock, withoutTag } from "./prompt";
+import { briefPrompt, systemPrompt, withClock, withoutTag } from "./prompt";
 import { LostTurn, type TurnLease } from "./turn";
 
 const HISTORY_MESSAGES = 20;
 const HISTORY_CHARS = 4000;
+/** 말로 물으면 빨리 답하려고 최근 이야기만 짧게 읽힌다. */
+const BRIEF_MESSAGES = 8;
+const BRIEF_CHARS = 600;
 
 interface Deps {
   db: Db;
@@ -65,7 +68,8 @@ export async function answer(
     taint.personal = recent.some((m) => m.meta.personal);
     const history: LlmMessage[] = recent
       .filter((m) => !m.meta.error && m.content)
-      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS), spoken) : withoutTag(m.content).slice(0, HISTORY_CHARS) }));
+      .slice(spoken ? -BRIEF_MESSAGES : 0)
+      .map((m) => ({ role: m.role, content: m === lastUser ? withClock(m.content.slice(0, HISTORY_CHARS), spoken) : withoutTag(m.content).slice(0, spoken ? BRIEF_CHARS : HISTORY_CHARS) }));
 
     let policy = DEFAULT_SETTINGS.switch_ai;
     const llm = createLlm(targets, {
@@ -78,16 +82,20 @@ export async function answer(
         return policy === "always" || (policy === "public" && !taint.personal);
       },
     }, { quick: spoken, attended: true });
+    const whole = { system: systemPrompt(memories, connected) + done, specs: specsFor(connected) };
+    const start = spoken ? { system: briefPrompt(memories) + done, specs: briefSpecs(whole.specs, history) } : whole;
     content = withoutTag(await runTurn({
-      llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId, brief: spoken,
+      llm, gate: deps.gate, tools: TOOLS, specs: start.specs, whole: spoken ? whole : undefined, chatId, brief: spoken,
       keepLease: () => lease.keep(),
       hasCards: recent.some((m) => m.meta.approvals?.length),
       personalAllowed: () => llm.current() === targets[0] || policy === "always",
-      messages: [{ role: "system", content: systemPrompt(memories, connected) + done }, ...history],
+      messages: [{ role: "system", content: start.system }, ...history],
       traces: meta.tools, approvals: meta.approvals, taint,
       onTool: (label) => emit({ t: "tool", label }),
       onApproval: (approval: Approval) => emit({ t: "approval", approval }),
     }));
+    // 저장하는 동안 화면이 소리를 미리 만들게 한다. 보여 주고 읽는 것은 저장한 뒤에 온다.
+    if (spoken && !meta.approvals.length) emit({ t: "saying", text: content });
     if (llm.current().label !== targets[0]!.label) meta.answeredBy = llm.current().label;
   } catch (error) {
     if (error instanceof LostTurn) return;

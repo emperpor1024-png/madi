@@ -22,6 +22,12 @@ export function idsOf(text: string, tongue: Tongue, letters: number[]): number[]
   return [...`<${tongue}>${plain}</${tongue}>`].map((c) => letters[c.codePointAt(0)!] ?? -1).filter((id) => id >= 0);
 }
 
+/** 첫마디는 짧을수록 빨리 나온다. 쉼표가 있으면 거기까지만 먼저 만든다. 숫자 속 쉼표에서는 나누지 않는다. */
+export const openingOf = (sentence: string): string[] => {
+  const cut = /^.{6,40}?[,、](?=\s)/s.exec(sentence)?.[0];
+  return cut ? [cut, sentence.slice(cut.length).trim()].filter(Boolean) : [sentence];
+};
+
 /** 너무 긴 문장은 늦게 나오므로 쉼표나 띄어쓰기에서 나눈다. */
 export const piecesOf = (sentence: string): string[] =>
   sentence.length <= 120 ? [sentence] : sentence.match(/.{40,119}[,、;:](?=\s|$)|.{1,120}(?=\s|$)|.{1,120}/gs)!.map((s) => s.trim()).filter(Boolean);

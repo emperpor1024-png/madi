@@ -4,12 +4,14 @@ import { fileOf, load as read, remove, soundOf, store, type File, type Source } 
 
 /** 말 하나를 다듬는 횟수. 주인이 고른 샘플은 10번이다. 줄이면 빨라지고 거칠어진다. */
 const STEPS = 8;
+/** 대답의 첫마디는 빨리 나오는 것이 먼저라 덜 다듬는다. */
+const FIRST_STEPS = 5;
 /** 주인이 들어 보고 고른 빠르기 */
 const SPEED = 1.07;
 
 export type ToWorker =
   | { t: "load"; files: Record<File, Source>; cache: string }
-  | { t: "make"; id: number; text: string; tongue: Tongue }
+  | { t: "make"; id: number; text: string; tongue: Tongue; first: boolean }
   | { t: "drop"; upTo: number };
 export type FromWorker =
   | { t: "got"; bytes: number }
@@ -71,9 +73,9 @@ async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
   tell({ t: "ready", ms: Math.round(performance.now() - since), gpu });
 }
 
-async function make({ id, text, tongue }: Extract<ToWorker, { t: "make" }>) {
+async function make({ id, text, tongue, first }: Extract<ToWorker, { t: "make" }>) {
   const stale = () => id <= dropped;
-  const made = stale() ? undefined : await engine?.(text, tongue, stale);
+  const made = stale() ? undefined : await engine?.(text, tongue, stale, first ? FIRST_STEPS : STEPS);
   if (made) tell({ t: "made", id, ...made }, [made.sound.buffer]);
   else tell({ t: "failed", id, why: "dropped" });
 }
@@ -108,7 +110,7 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
   const chunk = config.ae.base_chunk_size * config.ttl.chunk_compress_factor;
   const depth = config.ttl.latent_dim * config.ttl.chunk_compress_factor;
 
-  return async (text: string, tongue: Tongue, stale: () => boolean) => {
+  return async (text: string, tongue: Tongue, stale: () => boolean, steps = STEPS) => {
     const ids = idsOf(text, tongue, letters);
     if (!ids) throw new Error("unknown letter");
     const text_ids = new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]);
@@ -120,11 +122,11 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
     const length = Math.ceil(samples / chunk);
     const latent_mask = new ort.Tensor("float32", new Float32Array(length).fill(1), [1, 1, length]);
     let latent: ort.Tensor = new ort.Tensor("float32", Float32Array.from({ length: depth * length }, normal), [1, depth, length]);
-    for (let step = 0; step < STEPS; step++) {
+    for (let step = 0; step < steps; step++) {
       if (stale()) return;
       latent = await run(vector, {
         noisy_latent: latent, text_emb, style_ttl: styleText, text_mask, latent_mask,
-        current_step: new ort.Tensor("float32", [step], [1]), total_step: new ort.Tensor("float32", [STEPS], [1]),
+        current_step: new ort.Tensor("float32", [step], [1]), total_step: new ort.Tensor("float32", [steps], [1]),
       });
     }
     if (stale()) return;

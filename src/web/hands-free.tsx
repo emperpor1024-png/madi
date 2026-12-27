@@ -6,7 +6,7 @@ import { butler } from "./butler";
 import { onIphone } from "./device";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, pitch, prepare, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -56,6 +56,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 소리 내어 말할 때마다 올라간다. 새로 말하기 시작했으면 앞의 말은 끝난 뒤의 일을 하지 않는다. */
   const turn = useRef(0);
   const breakable = useRef(false);
+  /** 말이 끝난 때와, 그 말이 글로 바뀌기까지 걸린 시간. 첫소리가 나면 함께 기록하고 비운다. */
+  const clock = useRef<{ from: number; wrote?: number } | null>(null);
   /** 불렀는지 가리려고 보내는 중인 소리. 듣기를 그만두면 보내다가도 멈춘다. */
   const sending = useRef<AbortController | null>(null);
   /** 지금 읽는 대답을 불러서 끊을 수 있는지 */
@@ -100,13 +102,17 @@ export function HandsFree({ working, last, chat, onSay }: {
     if (my !== turn.current || mine !== round.current) return;
     const since = Date.now();
     let again = false;
+    const timed = clock.current;
+    clock.current = null;
+    let first: number | undefined;
     const heard = await speak(text, {
       again: () => { again = true; },
+      started: () => { if (timed) first ??= Date.now() - timed.from; },
       device: release,
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
       sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
-    api.sound({ heard, again, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
+    api.sound({ heard, again, wrote: timed?.wrote, first, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -197,9 +203,16 @@ export function HandsFree({ working, last, chat, onSay }: {
     };
   }, [tries]);
 
+  /** 답을 저장하는 사이에 소리를 미리 만든다. */
+  const early = (answer: Answering): Answering => (onEvent) => answer((event) => {
+    if (event.t === "saying" && waiting.current) prepare(spoken(event.text));
+    onEvent(event);
+  });
+
   async function hear(audio: Blob) {
     const awake = awakeUntil.current > 0;
     const mine = round.current;
+    const timed: { from: number; wrote?: number } = { from: Date.now() };
     // 글로 바꾸는 동안 시간이 다 돼 화면이 접히지 않게 한다.
     awakeUntil.current = 0;
     ear.current?.open(false);
@@ -210,6 +223,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       const { text, called, answer } = await api.hear(audio, awake, now.current.chat(), cancel?.signal);
       // 답을 받기 시작했으면 끊지 않는다.
       if (sending.current === cancel) sending.current = null;
+      timed.wrote = Date.now() - timed.from;
       if (gone.current) return;
       // 그사이 말하는 화면을 닫았어도 서버는 이미 일을 시작했다. 대화에는 보여 준다.
       if (mine !== round.current) return void (answer && now.current.onSay(text, answer));
@@ -218,10 +232,11 @@ export function HandsFree({ working, last, chat, onSay }: {
       setAsked(text);
       setAnswer("");
       setTalking(true);
+      clock.current = timed;
       if (!answer) return void (await say(GREETING));
       setPhase("thinking");
       waiting.current = true;
-      if (!(await now.current.onSay(text, answer)) && !gone.current && mine === round.current) {
+      if (!(await now.current.onSay(text, early(answer))) && !gone.current && mine === round.current) {
         waiting.current = false;
         await say("보내지 못했습니다. 다시 말씀해 주세요.");
       }

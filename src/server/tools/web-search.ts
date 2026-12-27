@@ -30,7 +30,7 @@ export const webSearch = defineTool({
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-      body: JSON.stringify({ query, max_results: 5, search_depth: "basic", ...(recent ? { time_range: "week" } : {}) }),
+      body: JSON.stringify({ query, max_results: 5, ...(ctx.brief ? { search_depth: "fast", chunks_per_source: 1 } : { search_depth: "basic" }), ...(recent ? { time_range: "week" } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
     if (response.status === 401) throw new UserError("검색 서비스가 키를 거절했습니다. 설정에서 키를 확인해 주세요.");

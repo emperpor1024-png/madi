@@ -1,4 +1,4 @@
-import { piecesOf, tongueOf } from "../shared/butler";
+import { openingOf, piecesOf, tongueOf } from "../shared/butler";
 import { butler } from "./butler";
 import { onIphone } from "./device";
 import greeting from "./sounds/greeting.m4a";
@@ -44,9 +44,11 @@ function meterOf(stream: MediaStream) {
 
 /** 말소리 앞부분이 잘리지 않게 늘 녹음하고, 조용하면 이만큼마다 버리고 새로 시작한다. */
 const FRESH_MS = 2_500;
-const SHORT_PAUSE_MS = 400;
-/** 시키는 말은 생각하며 잠깐 멈추기도 하니 조금 더 기다린다. */
-const TALK_PAUSE_MS = 650;
+const SHORT_PAUSE_MS = 300;
+const TALK_PAUSE_MS = 500;
+/** 시키는 말을 막 꺼냈을 때는 생각하며 멈추기도 하니 조금 더 기다린다. */
+const STARTING_PAUSE_MS = 700;
+const STARTED_MS = 1_000;
 const MIN_SPEECH_MS = 250;
 /** 부르지 않았는데 이만큼 쉬지 않고 이어지는 소리는 텔레비전 같은 것이라 버린다. */
 const MAX_SPEECH_MS = 20_000;
@@ -128,7 +130,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     }
     const talking = mode === "talk";
     const enough = mode === "breakIn" && first > 0 && now - first > BREAK_IN_MS;
-    if (enough || (first && now - last > (talking ? TALK_PAUSE_MS : SHORT_PAUSE_MS))) {
+    if (enough || (first && now - last > (!talking ? SHORT_PAUSE_MS : last - first < STARTED_MS ? STARTING_PAUSE_MS : TALK_PAUSE_MS))) {
       sent = sent.filter((t) => t > now - 60_000);
       const use = last - first >= MIN_SPEECH_MS && sent.length < MAX_PER_MINUTE - (mode === "breakIn" ? KEPT_FOR_TALK : 0);
       if (use) sent.push(now);
@@ -223,7 +225,7 @@ export const fetchReadyMade = () => Object.values(READY_MADE).forEach((file) => 
 export const isReadyMade = (text: string) => text in READY_MADE;
 let endFile: (() => void) | undefined;
 /** 파일로 만들어 둔 말을 낸다. 막혔으면 false */
-function playFile(file: string): Promise<boolean> {
+function playFile(file: string, started?: () => void): Promise<boolean> {
   const player = opener ??= new Audio();
   player.src = file;
   return new Promise((resolve) => {
@@ -231,7 +233,7 @@ function playFile(file: string): Promise<boolean> {
     const limit = setTimeout(() => { player.pause(); end(false); }, 3_000);
     player.onended = endFile = () => end(true);
     player.onerror = () => end(false);
-    player.play().catch(() => end(false));
+    player.play().then(started, () => end(false));
   });
 }
 /** 눌러서 소리를 풀었는지. 아니면 iPhone은 대답을 소리 없이 넘긴다. */
@@ -291,10 +293,24 @@ export const pitch = {
 const BREATH_MS = 150;
 let speaking = 0;
 
-/** 읽던 것을 멈춘다. */
+const linesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf).flatMap((s, i) => (i ? [s] : openingOf(s)));
+
+let prepared: { text: string; made: ReturnType<typeof butler.make> } | undefined;
+/** 곧 읽을 말의 소리를 미리 만들기 시작한다. 같은 말로 speak을 부르면 그것을 쓴다. */
+export function prepare(text: string) {
+  if (!text) return;
+  prepared = { text, made: butler.make(linesOf(text)) };
+}
+
+/** 읽던 것을 멈춘다. 미리 만들던 것도 버린다. */
 export function hush() {
+  prepared = undefined;
+  quieten(false);
+}
+
+function quieten(keep: boolean) {
   speaking++;
-  butler.stop();
+  butler.stop(keep);
   opener?.pause();
   endFile?.();
   window.speechSynthesis?.cancel();
@@ -304,21 +320,23 @@ export function hush() {
  * 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막혀 한마디도 내지 못했으면 false다.
  * 문장마다 on.sentence를, 기기 목소리로 읽기 시작하기 전에 on.device를, 첫마디를 다시 해 보면 on.again을 부른다.
  */
-export async function speak(text: string, on: { sentence?(sentence: string): void; device?(): Promise<void>; again?(): void } = {}): Promise<boolean> {
+export async function speak(text: string, on: { sentence?(sentence: string): void; device?(): Promise<void>; again?(): void; started?(): void } = {}): Promise<boolean> {
   if (!text) return true;
-  hush();
+  const early = prepared?.text === text && prepared.made.length ? prepared.made : undefined;
+  prepared = undefined;
+  quieten(!!early);
   const mine = speaking;
-  if (isReadyMade(text) && (await playFile(READY_MADE[text]!) || mine !== speaking)) return true;
+  if (isReadyMade(text) && (await playFile(READY_MADE[text]!, on.started) || mine !== speaking)) return true;
   await butler.ready();
   if (mine !== speaking) return true;
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
-  const made = butler.make(sentences);
+  const sentences = linesOf(text);
+  const made = early ?? butler.make(sentences);
   let device = false;
   for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
     if (mine !== speaking) return true;
     on.sentence?.(sentence);
-    if (await butler.play(made[i], () => mine === speaking)) continue;
+    if (await butler.play(made[i], () => mine === speaking, i ? undefined : on.started)) continue;
     if (mine !== speaking || !("speechSynthesis" in window)) return true;
     // 늦거나 막혔으면 남은 문장은 기기 목소리로 읽는다. 문장마다 목소리가 오가지 않게 한다.
     if (made.length) { butler.stop(); made.length = 0; }
@@ -330,7 +348,7 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
     }
     // 화면을 눌러 소리를 풀었는데도 iPhone이 첫마디를 말없이 버릴 때가 있다. 한 번 더 해 본다.
     const mayRetry = !i && primed;
-    if (await say(sentence, mayRetry ? 2_000 : 3_000)) { primed = true; continue; }
+    if (await say(sentence, mayRetry ? 2_000 : 3_000, i ? undefined : on.started)) { primed = true; continue; }
     if (mayRetry && mine === speaking) {
       on.again?.();
       openSpeaker();
@@ -346,7 +364,7 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
 }
 
 /** 소리를 내지 못했으면 false */
-function say(sentence: string, patience = 3_000): Promise<boolean> {
+function say(sentence: string, patience = 3_000, started?: () => void): Promise<boolean> {
   return new Promise((resolve) => {
     const words = new SpeechSynthesisUtterance(sentence);
     const tongue = tongueOf(sentence);
@@ -360,7 +378,7 @@ function say(sentence: string, patience = 3_000): Promise<boolean> {
     const end = (heard: boolean) => { clearTimeout(limit); resolve(heard); };
     // 포기한 말이 뒤늦게 소리 나지 않게 줄에서도 뺀다.
     let limit = setTimeout(() => { speechSynthesis.cancel(); end(false); }, patience);
-    words.onstart = () => { clearTimeout(limit); limit = setTimeout(end, 60_000, true); };
+    words.onstart = () => { started?.(); clearTimeout(limit); limit = setTimeout(end, 60_000, true); };
     words.onend = () => end(true);
     words.onerror = () => end(false);
     speechSynthesis.speak(words);
