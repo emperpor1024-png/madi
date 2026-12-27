@@ -27,7 +27,11 @@ export function SettingsPage({ onSignedOut }: { onSignedOut(): void }) {
       <h2>연결</h2>
       {google && <Google state={google} onChange={setConnections} />}
       {github && <Github state={github} onChange={setConnections} />}
-      <p class="hint">메일을 보내거나 일정과 GitHub에 쓰는 일은 카드에서 승인한 것만 합니다. 읽은 내용은 답을 만들 때 고른 AI로 보냅니다. Gemini 무료 키로 보낸 내용은 구글이 제품 개선에 쓰고 사람이 볼 수도 있습니다.</p>
+      <p class="hint">메일을 보내거나 일정과 GitHub에 쓰는 일은 카드에서 승인한 것만 합니다.</p>
+      <details class="more-info">
+        <summary>읽은 내용이 가는 곳</summary>
+        <p>읽은 내용은 답을 만들 때 고른 AI로 보냅니다. Gemini 무료 키로 보낸 내용은 구글이 제품 개선에 쓰고 사람이 볼 수도 있습니다. 첫 화면의 오늘 일정은 AI로 보내지 않습니다.</p>
+      </details>
       <h2>알림</h2>
       <Notifications />
       <h2>음성</h2>

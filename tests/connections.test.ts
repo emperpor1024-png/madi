@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { eventsToday } from "../src/server/tools/calendar";
 import { readBody } from "../src/server/tools/mail";
 import { LLM_KEY, OWNER, SEARCH_KEY, startHarness } from "./support/harness";
 
@@ -137,6 +138,22 @@ test("고른 캘린더의 일정을 서울 날짜로 모아 시간순으로 보�
   const asked = h.services.queries.filter((q) => q.includes("/events"));
   expect(asked).toHaveLength(2);
   expect(decodeURIComponent(asked[0]!)).toContain("timeMin=2026-12-26T15:00:00.000Z&timeMax=2026-12-28T15:00:00.000Z");
+});
+
+test("첫 화면에는 아직 끝나지 않은 오늘 일정만 주고, 연결하지 않았으면 비운다", async () => {
+  expect(await h.json("GET", "/events/today")).toEqual([]);
+  await connectGoogle();
+  const events = await h.json("GET", "/events/today");
+  const asked = h.services.queries.filter((q) => q.includes("/events")).map(decodeURIComponent);
+  const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  expect(asked[0]).toContain(`timeMin=${new Date(`${today}T00:00:00+09:00`).toISOString()}`);
+  for (const e of events) expect(e.end.length === 10 || Date.parse(e.end) > Date.now()).toBe(true);
+  expect(h.state.llmRequests).toEqual([]);
+  expect((await h.pool.query("select 1 from runs")).rowCount).toBe(0);
+  const access = async () => ({ token: "access-1", scopes: ["https://www.googleapis.com/auth/calendar.readonly"], account: "me@gmail.com" });
+  const at = async (time: string) => (await eventsToday(access, Date.parse(time))).map((e) => e.title);
+  expect(await at("2026-12-28T10:30:00+09:00")).toEqual(["회의"]);
+  expect(await at("2026-12-28T11:30:00+09:00")).toEqual([]);
 });
 
 test("접근 토큰이 끝나면 새로 받아 다시 저장하고, 연결이 끊겼으면 알린다", async () => {

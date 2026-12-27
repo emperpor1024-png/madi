@@ -76,6 +76,15 @@ export interface Todo {
   outside: boolean;
 }
 
+/** 첫 화면에 보여 줄 오늘 일정. 종일이면 start와 end가 날짜뿐이다. */
+export interface TodayEvent {
+  title: string;
+  start: string;
+  end: string;
+  location?: string;
+  link?: string;
+}
+
 export interface Memory {
   id: string;
   kind: "preference" | "value" | "task" | "done";

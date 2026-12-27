@@ -1,5 +1,5 @@
 import type {
-  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, PasskeyState, ProviderId, ProviderState, Run, Settings, Todo,
+  Approval, Chat, ChatEvent, ConnectionId, ConnectionState, JobView, Memory, Message, Note, PasskeyState, ProviderId, ProviderState, Run, Settings, Todo, TodayEvent,
 } from "../shared/types";
 import type { Answer, Challenge } from "./passkey";
 
@@ -74,6 +74,7 @@ export const api = {
   forget: (id: string) => json("DELETE", `/memories/${id}`),
   decide: (id: string, action: "approve" | "cancel") =>
     json<{ approval: Approval; message: Message }>("POST", `/approvals/${id}/${action}`),
+  eventsToday: () => json<TodayEvent[]>("GET", "/events/today"),
   jobs: () => json<JobView[]>("GET", "/jobs"),
   setJob: (id: string, action: "on" | "off" | "now") => json<JobView[]>("PUT", `/jobs/${id}`, { action }),
   removeJob: (id: string) => json<JobView[]>("DELETE", `/jobs/${id}`),

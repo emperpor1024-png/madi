@@ -19,6 +19,7 @@ import { type App, type Env, missingSettings } from "./lib/env";
 import { publicMessage, UserError } from "./lib/errors";
 import { KeyStore } from "./llm/keys";
 import { TOOLS } from "./tools";
+import { eventsToday } from "./tools/calendar";
 import { checkRoom, LABELS, mailText } from "./tools/jobs";
 import { addTodos, openTodos } from "./tools/todos";
 import { isDone } from "../shared/voice";
@@ -391,6 +392,14 @@ const listAllJobs = async (db: Db) => (await db.select<Job>("jobs", {
   select: "id,kind,title,detail,every_minutes,at_time,weekdays,run_date,enabled,next_run_at,last_run_at,last_status,last_error,chat_id",
   order: "created_at.desc", limit: 100,
 })).map(viewJob);
+
+// 첫 화면에 보여 줄 오늘 일정. AI를 거치지 않고, 저장하지도 않는다.
+app.get("/events/today", async (c) => {
+  const { connections } = services(c);
+  const google = (await connections.list()).find((s) => s.id === "google");
+  c.header("cache-control", "no-store");
+  return c.json(google?.account ? await eventsToday((provider) => connections.access(provider)) : []);
+});
 
 app.get("/jobs", async (c) => c.json(await listAllJobs(services(c).db)));
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CALENDAR, CALENDAR_WRITE, googleBatch, googleGet, googleWrite } from "../connections/google";
 import { defineTool, sameAccount, type ToolContext, type ToolResult } from "../engine/tool";
+import type { TodayEvent } from "../../shared/types";
 import { UserError } from "../lib/errors";
 
 const ZONE = "Asia/Seoul";
@@ -94,6 +95,15 @@ export const listEvents = defineTool({
     };
   },
 });
+
+/** 첫 화면에 보여 줄 오늘 일정. 아직 끝나지 않은 것만 준다. 연결하지 않았으면 빈 목록이다. */
+export async function eventsToday(access: ToolContext["access"], now = Date.now()): Promise<TodayEvent[]> {
+  const today = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
+  const { data, sources = [] } = await listEvents.run({ from: today, to: today, query: "" }, { access } as ToolContext);
+  const { events } = data as { events: { title: string; start: string; end: string; location?: string }[] };
+  return events.map(({ title, start, end, location }, i) => ({ title, start, end, location, link: sources.length === events.length ? sources[i]!.url : undefined }))
+    .filter((e) => e.end.length === 10 || Date.parse(e.end) > now);
+}
 
 type Moment = { date: string | null; dateTime: string | null; timeZone?: string };
 

@@ -57,6 +57,10 @@ time { color: var(--soft); font-size: 14px; white-space: nowrap; }
 .today .calm { color: var(--soft); }
 .today ul { list-style: none; padding: 0; margin-top: 14px; }
 .today li button { padding: 10px 0; text-align: left; line-height: 1.45; font-weight: 400; }
+.events { margin-bottom: 6px; }
+.events > * { display: flex; gap: 16px; padding: 12px 0; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--shade); }
+.events time { flex: none; min-width: 50px; font-size: 17px; font-weight: 600; color: var(--leaf); font-variant-numeric: tabular-nums; }
+.events small { display: block; font-size: 14px; color: var(--soft); }
 .today .more { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .today .rows time { font-variant-numeric: tabular-nums; }
 .stem { border-left: 2px solid var(--stem); padding-left: 18px; }
@@ -160,10 +164,14 @@ html:has(.talk) { background: #0d2a1d; }
 }
 
 /* 목록, 메모, 설정 */
+.more-info { color: var(--soft); font-size: 15px; }
+.more-info summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--leaf); list-style: none; }
+.more-info summary::-webkit-details-marker { display: none; }
+.more-info p { padding-bottom: 12px; }
 .height { display: flex; align-items: center; gap: 12px; padding: 4px 0 12px; }
 .height input[type="range"] { flex: 1; width: auto; margin: 0; padding: 0; accent-color: var(--leaf); }
 .page { padding: 8px 20px calc(32px + env(safe-area-inset-bottom)); }
-.page h2 { font-size: 15px; color: var(--soft); font-weight: 600; margin: 28px 0 4px; }
+.page h2 { font-size: 15px; color: var(--soft); font-weight: 600; margin: 32px 0 4px; }
 .page > h2:first-child, .page > section:first-child h2 { margin-top: 8px; }
 .rows a {
   display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
