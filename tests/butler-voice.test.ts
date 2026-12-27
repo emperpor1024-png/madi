@@ -106,3 +106,16 @@ test("소리 길이 열려 있어도 끝났다는 신호가 없으면 기기 목
   expect(await spoken).toBe(true);
   expect(read).toEqual(["하나입니다."]);
 });
+
+test("iPhone에서는 켜지 않고, 켜 두었던 표시와 받은 파일을 지운다", async () => {
+  const dropped: string[] = [];
+  vi.stubGlobal("caches", { delete: async (name: string) => !!dropped.push(name) });
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)" });
+  localStorage.setItem("madi-butler", "on");
+  localStorage.setItem("madi-butler-starting", "1");
+  const { butler } = await import("../src/web/butler");
+  expect([localStorage.getItem("madi-butler"), localStorage.getItem("madi-butler-starting"), dropped[0]]).toEqual([null, null, "madi-butler-v2"]);
+  butler.wake();
+  butler.turnOn();
+  expect([FakeWorker.all.length, butler.now().t, localStorage.getItem("madi-butler")]).toEqual([0, "off", null]);
+});

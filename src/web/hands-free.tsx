@@ -3,9 +3,10 @@ import type { Message } from "../shared/types";
 import { isDone } from "../shared/voice";
 import { type Answering, api, ApiError } from "./api";
 import { butler } from "./butler";
+import { onIphone } from "./device";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -316,6 +317,14 @@ export function HandsFreeSetting() {
 function ButlerSetting() {
   const [state, setState] = useState(butler.now);
   useEffect(() => butler.watch(setState), []);
+  if (onIphone) {
+    return (
+      <>
+        <div class="head"><h3>집사 목소리</h3><span>쓸 수 없음</span></div>
+        <p class="hint">이 기기에서는 메모리가 모자라 화면이 꺼지므로 막아 두었습니다. 대답은 위에서 고른 목소리로 읽습니다.</p>
+      </>
+    );
+  }
   return (
     <>
       <div class="head">

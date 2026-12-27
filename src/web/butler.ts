@@ -2,6 +2,7 @@ import wasm from "virtual:ort-wasm";
 import { tongueOf } from "../shared/butler";
 import { isKept, PARTS, type File, type Part, type Source } from "../shared/butler-files";
 import { api } from "./api";
+import { onIphone } from "./device";
 import type { FromWorker, ToWorker } from "./butler-worker";
 
 const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...PARTS };
@@ -93,7 +94,7 @@ const create = (text: string) => new Promise<AudioBuffer | null>((done) => {
 });
 
 function open() {
-  if (worker) return;
+  if (worker || onIphone) return;
   become({ t: "getting", bytes: 0 });
   worker = new Worker(new URL("./butler-worker.ts", import.meta.url), { type: "module" });
   const mine = worker;
@@ -111,6 +112,7 @@ export const butler = {
   },
   /** 켜 두었으면 앱을 열 때 미리 준비한다. */
   wake() {
+    if (onIphone) return;
     butler.prime();
     if (worker || localStorage.getItem(KEY) !== "on") return;
     if (localStorage.getItem(STARTING)) {
@@ -128,6 +130,7 @@ export const butler = {
     });
   },
   turnOn() {
+    if (onIphone) return;
     localStorage.setItem(KEY, "on");
     localStorage.removeItem(STARTING);
     void navigator.storage?.persist?.();
@@ -180,6 +183,13 @@ export const butler = {
     playing = undefined;
   },
 };
+
+/** iPhone은 모델을 올리다가 화면이 통째로 꺼진다(2026-12-27 실제 기기). 켜 둔 표시와 받아 둔 400MB를 지운다. */
+if (onIphone) {
+  if (localStorage.getItem(STARTING)) api.butler({ result: "crashed" });
+  for (const key of [KEY, HAD, STARTING]) localStorage.removeItem(key);
+  for (const name of [CACHE, "madi-butler-v1"]) void globalThis.caches?.delete(name).catch(() => undefined);
+}
 
 // 켜는 중에 스스로 닫은 것은 꺼진 것으로 치지 않는다.
 addEventListener("pagehide", () => localStorage.removeItem(STARTING));

@@ -1,5 +1,6 @@
 import { piecesOf, tongueOf } from "../shared/butler";
 import { butler } from "./butler";
+import { onIphone } from "./device";
 import greeting from "./sounds/greeting.m4a";
 import interrupted from "./sounds/interrupted.m4a";
 
@@ -8,9 +9,6 @@ export const canRecord = !!navigator.mediaDevices?.getUserMedia && "MediaRecorde
 const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).catch((error: Error) => {
   throw new Error(error.name === "NotAllowedError" ? "마이크가 막혀 있습니다. 브라우저의 사이트 설정에서 마이크를 허용해 주세요." : "마이크를 쓸 수 없습니다.");
 });
-
-/** iPad는 Mac이라고 한다. */
-export const onIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 /** iPhone은 마이크를 켜면 기기 목소리를 아주 작게 하거나 없앤다. 들을 때와 말할 때를 나눠 알려 준다. */
 function useSession(type: "playback" | "play-and-record") {
