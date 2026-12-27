@@ -36,7 +36,7 @@ export function TodosPage() {
   );
 }
 
-function TodoRow({ todo, busy, onCheck, onRemove }: { todo: Todo; busy: boolean; onCheck(): void; onRemove(): void }) {
+export function TodoRow({ todo, busy, onCheck, onRemove }: { todo: Todo; busy: boolean; onCheck(): void; onRemove?(): void }) {
   const due = todo.due_on && dueLabel(todo.due_on, todo.due_at);
   return (
     <div class={todo.done_at ? "todo done" : "todo"}>
@@ -52,7 +52,7 @@ function TodoRow({ todo, busy, onCheck, onRemove }: { todo: Todo; busy: boolean;
           )}
         </span>
       </label>
-      {todo.done_at && <button class="plain" disabled={busy} aria-label={`${todo.title} 지우기`} onClick={onRemove}>지우기</button>}
+      {todo.done_at && onRemove && <button class="plain" disabled={busy} aria-label={`${todo.title} 지우기`} onClick={onRemove}>지우기</button>}
     </div>
   );
 }

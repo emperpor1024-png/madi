@@ -1,3 +1,4 @@
+import type { Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Message } from "../shared/types";
 import { isDone } from "../shared/voice";
@@ -30,10 +31,16 @@ export const handsFree = {
 
 type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting" | "limited";
 const WORDS: Record<Phase, string> = {
-  opening: "마이크를 켜는 중", standby: "\"자비스\"라고 불러 주세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
-  thinking: "생각하는 중", speaking: "대답하는 중. \"자비스\"라고 하면 멈춥니다", blocked: "화면을 한 번 눌러 주세요",
+  opening: "마이크를 켜는 중", standby: "\"자비스\"라고 부르세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
+  thinking: "생각하는 중", speaking: "\"자비스\"라고 하면 멈춥니다", blocked: "화면을 한 번 눌러 주세요",
   resting: "연결이 고르지 않아 잠시 뒤 다시 듣습니다", limited: "음성 무료 한도에 걸려 잠시 뒤 다시 듣습니다",
 };
+
+/** 앱 아이콘과 같은 대나무 마디. 목소리가 클수록 마디가 넓어지고, 생각할 때는 아래에서 위로 자란다. */
+const JOINTS = [.5, .8, 1, .7, .45];
+const Stalk = ({ phase, at }: { phase: Phase; at: Ref<HTMLSpanElement> }) => (
+  <span class={`stalk ${phase}`} ref={at} aria-hidden="true">{JOINTS.map((reach, i) => <i key={i} style={{ "--reach": reach, "--order": JOINTS.length - i }} />)}</span>
+);
 
 /** 화면이 열려 있는 동안 "자비스"를 기다리고, 들은 일을 시키고, 답을 소리로 읽는다. */
 export function HandsFree({ working, last, chat, onSay }: {
@@ -262,7 +269,15 @@ export function HandsFree({ working, last, chat, onSay }: {
     else void say(spoken(text), true, true);
   }, [working, last?.id]);
 
-  useEffect(() => { if (talking) panel.current?.focus(); }, [talking]);
+  useEffect(() => {
+    if (!talking) return;
+    panel.current?.focus();
+    // 화면 위아래 끝까지 같은 색이 되게 브라우저가 칠하는 곳도 바꾼다.
+    const metas = [...document.querySelectorAll<HTMLMetaElement>("meta[name=theme-color]")];
+    const before = metas.map((m) => m.content);
+    metas.forEach((m) => { m.content = getComputedStyle(panel.current!).backgroundColor; });
+    return () => metas.forEach((m, i) => { m.content = before[i]!; });
+  }, [talking]);
 
   if (talking) {
     return (
@@ -271,7 +286,7 @@ export function HandsFree({ working, last, chat, onSay }: {
           {asked && <p class="asked">{asked}</p>}
           {answer && <Markdown text={answer} />}
         </div>
-        <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
+        <Stalk phase={phase} at={meter} />
         <p role="status">{phase === "speaking" && (!canCall || muted) ? "대답하는 중" : WORDS[phase]}</p>
         <div class="row">
           {unheard && phase !== "speaking" && <button class="plain" onClick={() => { prime(); unheard(); }}>소리로 듣기</button>}
@@ -283,8 +298,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   }
   return (
     <div class="hands-free" role="status">
-      <span class="meter" ref={meter} aria-hidden="true" />
-      <p>{problem || (phase === "standby" && !ready ? "\"자비스\"라고 불러 주세요. 화면을 한 번 눌러야 소리로 대답합니다" : WORDS[phase])}</p>
+      <Stalk phase={problem ? "blocked" : phase} at={meter} />
+      <p>{problem || (phase === "standby" && !ready ? "화면을 한 번 누르고 \"자비스\"라고 부르세요" : WORDS[phase])}</p>
       {unheard && !problem && <button class="plain" onClick={() => { prime(); setTalking(true); unheard(); }}>소리로 듣기</button>}
       {problem && <button class="plain" onClick={() => setTries((n) => n + 1)}>다시 듣기</button>}
     </div>

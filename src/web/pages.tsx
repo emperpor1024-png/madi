@@ -1,7 +1,28 @@
 import { useState } from "preact/hooks";
 import type { Approval, Chat, Memory, Note } from "../shared/types";
 import { api } from "./api";
-import { messageOf, Page, useLoad, when } from "./ui";
+import { Icon, messageOf, Page, useLoad, when } from "./ui";
+
+const PLACES = [
+  ["#/todos", "할 일", "M4 7l2 2 3-4M4 16l2 2 3-4M13 7h7M13 16h7"],
+  ["#/notes", "메모", "M6 4h9l4 4v12H6zM10 12h5M10 16h5"],
+  ["#/memories", "기억", "M7 4h10v16l-5-4-5 4z"],
+  ["#/jobs", "자동 작업", "M12 7v5l3 2M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"],
+  ["#/runs", "실행 기록", "M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"],
+  ["#/settings", "설정", "M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"],
+] as const;
+
+/** 지난 대화를 며칠 전인지로 묶는다. 이미 최근 순서로 온다. */
+export function byAge(chats: Chat[], now = new Date()): [string, Chat[]][] {
+  const start = (daysAgo: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
+  const ages: [string, number][] = [["오늘", start(0)], ["어제", start(1)], ["지난 7일", start(7)], ["그 전", 0]];
+  const groups = new Map<string, Chat[]>();
+  for (const chat of chats) {
+    const [age] = ages.find(([, from]) => Date.parse(chat.updated_at) >= from)!;
+    groups.set(age, [...(groups.get(age) ?? []), chat]);
+  }
+  return [...groups];
+}
 
 export function ListPage() {
   const { data, error } = useLoad<Chat[]>(api.chats);
@@ -13,22 +34,19 @@ export function ListPage() {
           {pending.map((a) => <a key={a.id} href={`#/c/${a.chat_id}`}><span>{a.preview.title}</span><b>확인하기</b></a>)}
         </nav>
       )}
-      <nav class="rows">
-        <a href="#/todos">할 일</a>
-        <a href="#/notes">메모</a>
-        <a href="#/memories">기억</a>
-        <a href="#/jobs">자동 작업</a>
-        <a href="#/runs">실행 기록</a>
-        <a href="#/settings">설정</a>
+      <nav class="places">
+        {PLACES.map(([href, name, icon]) => <a key={href} href={href}><Icon d={icon} />{name}</a>)}
       </nav>
-      <h2>지난 대화</h2>
       {error && <p class="error" role="alert">{error}</p>}
       {data?.length === 0 && <p class="hint">아직 대화가 없습니다.</p>}
-      <nav class="rows">
-        {data?.map((chat) => (
-          <a key={chat.id} href={`#/c/${chat.id}`}><span>{chat.title}</span><time>{when(chat.updated_at)}</time></a>
-        ))}
-      </nav>
+      {byAge(data ?? []).map(([age, chats]) => (
+        <section key={age}>
+          <h2>{age}</h2>
+          <nav class="rows">
+            {chats.map((chat) => <a key={chat.id} href={`#/c/${chat.id}`}><span>{chat.title}</span><time>{when(chat.updated_at)}</time></a>)}
+          </nav>
+        </section>
+      ))}
     </Page>
   );
 }

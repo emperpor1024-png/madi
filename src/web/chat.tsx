@@ -4,16 +4,11 @@ import { api, type Answering } from "./api";
 import { ApprovalCard } from "./approval";
 import { HandsFree, handsFree } from "./hands-free";
 import { Markdown } from "./markdown";
+import { Today } from "./today";
 import { Icon, messageOf } from "./ui";
 import { canRecord } from "./voice";
 
 const POLL_MS = 3_000;
-
-const EXAMPLES = [
-  "이번 주말 서울 날씨 찾아서 정리해 줘",
-  "치과 예약은 1월 9일 3시라고 적어 둬",
-  "나는 답을 세 줄 이내로 받는 게 좋아. 기억해 줘",
-];
 
 export function ChatView({ chatId, listen = false }: { chatId?: string; listen?: boolean }) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -151,12 +146,7 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
         <a class="icon" href="#/" aria-label="새 대화"><Icon d="M12 5v14M5 12h14" /></a>
       </header>
       <main class="chat">
-        {!messages.length && !chatId && !working && (
-          <div class="blank">
-            <h1>무엇을 할까요?</h1>
-            <ul>{EXAMPLES.map((text) => <li key={text}><button onClick={() => send(text)}>{text}</button></li>)}</ul>
-          </div>
-        )}
+        {!messages.length && !chatId && !working && <Today onAsk={(text) => void send(text)} />}
         <div class="stem" aria-live="polite">
           {messages.map((m) => m.role === "user" ? (
             <p class="ask" key={m.id}>{m.content}</p>
@@ -184,8 +174,10 @@ export function ChatView({ chatId, listen = false }: { chatId?: string; listen?:
         {error && <p class="error" role="alert">{error}</p>}
         <div ref={end} class="end" />
       </main>
-      {hands && visible && <HandsFree working={!!working} last={last} chat={() => shown.current} onSay={send} />}
-      <Composer busy={!!working} onSend={send} />
+      <div class="dock">
+        {hands && visible && <HandsFree working={!!working} last={last} chat={() => shown.current} onSay={send} />}
+        <Composer busy={!!working} onSend={send} />
+      </div>
     </>
   );
 }
