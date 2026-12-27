@@ -98,12 +98,14 @@ export function HandsFree({ working, last, chat, onSay }: {
     if (isReadyMade(text)) await release();
     if (my !== turn.current || mine !== round.current) return;
     const since = Date.now();
+    let again = false;
     const heard = await speak(text, {
+      again: () => { again = true; },
       device: release,
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
       sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
-    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
+    api.sound({ heard, again, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;

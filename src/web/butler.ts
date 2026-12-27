@@ -97,7 +97,7 @@ function open() {
   const mine = worker;
   // 끈 뒤에 늦게 온 말은 듣지 않는다.
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if (worker === mine) hear(data); };
-  worker.onerror = (e) => hear({ t: "failed", why: e.message });
+  worker.onerror = (e) => { if (worker === mine) hear({ t: "failed", why: e.message }); };
   worker.postMessage({ t: "load", files: FILES, cache: CACHE } satisfies ToWorker);
 }
 
@@ -157,7 +157,7 @@ export const butler = {
     if (state.t !== "on" || speaker?.state !== "running") return [];
     return sentences.map(create);
   },
-  /** 소리를 냈으면 true */
+  /** 끝까지 냈다는 신호를 받았을 때만 true. 멈추라고 해서 멈춘 것도 끝난 것으로 온다. */
   async play(making: Promise<AudioBuffer | null> | undefined, still: () => boolean): Promise<boolean> {
     const sound = making && await Promise.race([making, new Promise<null>((done) => setTimeout(done, PATIENCE_MS, null))]);
     if (!sound || !still()) return false;
@@ -167,7 +167,7 @@ export const butler = {
       source.connect(speaker!.destination);
       // 전화가 와서 소리가 멈추면 끝났다는 신호가 오지 않는다.
       // 그대로 두면 통화가 끝난 뒤 옛 말이 이어서 나오므로 소리도 끊는다.
-      const limit = setTimeout(() => { source.onended = null; source.stop(); done(speaker!.state === "running"); }, sound.duration * 1000 + 2_000);
+      const limit = setTimeout(() => { source.onended = null; source.stop(); done(false); }, sound.duration * 1000 + 2_000);
       source.onended = () => { clearTimeout(limit); done(true); };
       source.start();
     });

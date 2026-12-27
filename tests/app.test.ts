@@ -731,3 +731,17 @@ test("1분 한도에 걸리면 기다리지 않고 같은 AI의 작은 모델로
   expect(models).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
   expect(Date.now() - started).toBeLessThan(5_000);
 });
+
+test("두 모델이 모두 1분 한도에 걸리면 먼저 풀리는 쪽을 기다린다", async () => {
+  const models: string[] = [];
+  h.state.llm = ({ model }) => {
+    models.push(model);
+    const seconds = [2, 20][models.length - 1];
+    return seconds ? new Response("TPM", { status: 429, headers: { "retry-after": String(seconds) } }) : { content: "맑습니다." };
+  };
+  const started = Date.now();
+  const { text } = await h.call("POST", "/chat", { text: "날씨 어때?", requestId: crypto.randomUUID() });
+  expect(text).toContain("맑습니다.");
+  expect(models).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]);
+  expect(Date.now() - started).toBeLessThan(6_000);
+}, 15_000);

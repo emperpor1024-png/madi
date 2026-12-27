@@ -304,9 +304,9 @@ export function hush() {
 
 /**
  * 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막혀 한마디도 내지 못했으면 false다.
- * 문장마다 on.sentence를, 기기 목소리로 읽기 시작하기 전에 on.device를 부른다.
+ * 문장마다 on.sentence를, 기기 목소리로 읽기 시작하기 전에 on.device를, 첫마디를 다시 해 보면 on.again을 부른다.
  */
-export async function speak(text: string, on: { sentence?(sentence: string): void; device?(): Promise<void> } = {}): Promise<boolean> {
+export async function speak(text: string, on: { sentence?(sentence: string): void; device?(): Promise<void>; again?(): void } = {}): Promise<boolean> {
   if (!text) return true;
   hush();
   const mine = speaking;
@@ -330,7 +330,14 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
       if (mine !== speaking) return true;
       openSpeaker();
     }
-    if (await say(sentence)) { primed = true; continue; }
+    // 화면을 눌러 소리를 풀었는데도 iPhone이 첫마디를 말없이 버릴 때가 있다. 한 번 더 해 본다.
+    const mayRetry = !i && primed;
+    if (await say(sentence, mayRetry ? 2_000 : 3_000)) { primed = true; continue; }
+    if (mayRetry && mine === speaking) {
+      on.again?.();
+      openSpeaker();
+      if (await say(sentence)) continue;
+    }
     // 한 문장이 막혔다고 뒤를 조용히 빠뜨리지 않는다. 남은 것을 한 번에 이어 읽어 본다.
     if (i && mine === speaking) {
       await say(sentences.slice(i).join(" "));
@@ -341,7 +348,7 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
 }
 
 /** 소리를 내지 못했으면 false */
-function say(sentence: string): Promise<boolean> {
+function say(sentence: string, patience = 3_000): Promise<boolean> {
   return new Promise((resolve) => {
     const words = new SpeechSynthesisUtterance(sentence);
     const tongue = tongueOf(sentence);
@@ -354,7 +361,7 @@ function say(sentence: string): Promise<boolean> {
     }
     const end = (heard: boolean) => { clearTimeout(limit); resolve(heard); };
     // 포기한 말이 뒤늦게 소리 나지 않게 줄에서도 뺀다.
-    let limit = setTimeout(() => { speechSynthesis.cancel(); end(false); }, 3_000);
+    let limit = setTimeout(() => { speechSynthesis.cancel(); end(false); }, patience);
     words.onstart = () => { clearTimeout(limit); limit = setTimeout(end, 60_000, true); };
     words.onend = () => end(true);
     words.onerror = () => end(false);

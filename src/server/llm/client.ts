@@ -60,6 +60,8 @@ export function createLlm(targets: LlmTarget[], rules: Rules, { quick = false, a
   let shrunk = false;
   /** 같은 AI의 다른 모델로 옮겼으면 그 이름 */
   let spare: string | undefined;
+  /** 원래 모델의 한도가 풀리는 때 */
+  let freeAt = 0;
   return {
     current: () => targets[index]!,
     async chat(messages, tools, allowTools) {
@@ -76,12 +78,17 @@ export function createLlm(targets: LlmTarget[], rules: Rules, { quick = false, a
         } else if (attended && !spare && SPARE[target.model] && result.waitMs && result.waitMs > SHORT_WAIT_MS) {
           // 한도는 모델마다 따로 센다. 사람이 기다리는 중이면 기다리지 않고 같은 AI의 작은 모델로 바로 답한다.
           spare = SPARE[target.model];
-        } else if (result.waitMs && waited + result.waitMs <= MAX_WAIT_MS) {
-          waited += result.waitMs;
+          freeAt = Date.now() + result.waitMs;
+        } else if (result.waitMs && waited + Math.min(result.waitMs, left(freeAt)) <= MAX_WAIT_MS) {
+          // 둘 다 한도에 걸렸으면 먼저 풀리는 쪽을 기다린다.
+          const back = left(freeAt) < result.waitMs;
+          const waitMs = back ? left(freeAt) : result.waitMs;
+          if (back) { spare = undefined; freeAt = 0; }
+          waited += waitMs;
           rules.onWait();
           // 기다리는 동안 처리 권한이 끝나지 않게 먼저 늘린다.
           await rules.beforeRequest();
-          await new Promise((done) => setTimeout(done, result.waitMs));
+          await new Promise((done) => setTimeout(done, waitMs));
         } else if (result.movable && index < targets.length - 1 && (await rules.maySwitch())) {
           stay = false;
           spare = undefined;
@@ -96,6 +103,9 @@ export function createLlm(targets: LlmTarget[], rules: Rules, { quick = false, a
     },
   };
 }
+
+/** 풀리는 때까지 남은 시간. 모르면 끝이 없는 것으로 본다. */
+const left = (freeAt: number) => (freeAt ? Math.max(500, freeAt - Date.now()) : Infinity);
 
 interface Usage {
   prompt_tokens?: number;

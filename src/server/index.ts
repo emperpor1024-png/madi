@@ -213,7 +213,7 @@ app.use("/voice/*", async (c, next) => {
 
 const Sound = z.strictObject({
   heard: z.boolean(), ms: z.number().int(), letters: z.number().int(), ready: z.boolean(), voices: z.number().int(),
-  greeting: z.boolean().optional(), butler: z.enum(["off", "getting", "starting", "on"]).optional(),
+  greeting: z.boolean().optional(), again: z.boolean().optional(), butler: z.enum(["off", "getting", "starting", "on"]).optional(),
   mic: z.enum(["live", "muted", "off"]).optional(),
   session: z.enum(["auto", "playback", "transient", "transient-solo", "ambient", "play-and-record", "none"]), app: z.boolean(), build: z.string().regex(/^[\w.-]{1,40}$/),
 });

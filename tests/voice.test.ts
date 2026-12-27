@@ -53,9 +53,35 @@ test("한마디도 소리 나지 않았으면 알린다", async () => {
   expect(await spoken).toBe(true);
   // 누르지 않은 iPhone은 아무 신호 없이 말을 버린다.
   (window as unknown as { speechSynthesis: { speak(): void } }).speechSynthesis.speak = () => undefined;
-  const dropped = speak("안녕하세요.");
-  await vi.advanceTimersByTimeAsync(4_000);
+  const again = vi.fn();
+  const dropped = speak("안녕하세요.", { again });
+  await vi.advanceTimersByTimeAsync(6_000);
   expect(await dropped).toBe(false);
+  expect(again).toHaveBeenCalledTimes(1);
+});
+
+test("눌러서 소리를 풀었는데 첫마디가 버려지면 한 번 더 말한다", async () => {
+  const { speak } = await load();
+  const first = speak("하나입니다.");
+  await vi.advanceTimersByTimeAsync(1_000);
+  await first;
+  const { speechSynthesis } = window;
+  const real = speechSynthesis.speak.bind(speechSynthesis);
+  let drop = true;
+  speechSynthesis.speak = (words) => { if (!drop) real(words); drop = false; };
+  const second = speak("둘입니다.");
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(await second).toBe(true);
+  expect(read).toEqual(["하나입니다.", "둘입니다."]);
+  // 다시 해 보기 전에 그만두면 말하지 않는다.
+  drop = true;
+  const { hush } = await load();
+  const third = speak("셋입니다.");
+  await vi.advanceTimersByTimeAsync(1_000);
+  hush();
+  await vi.advanceTimersByTimeAsync(5_000);
+  await third;
+  expect(read).toEqual(["하나입니다.", "둘입니다."]);
 });
 
 test("부르면 만들어 둔 소리로 대답하고, 그 소리가 막히면 기기 목소리로 말한다", async () => {

@@ -5,6 +5,7 @@ interface Made { t: string; id: number; text: string; upTo: number }
 class FakeWorker {
   static all: FakeWorker[] = [];
   onmessage?: (event: { data: unknown }) => void;
+  onerror?: (event: { message: string }) => void;
   sent: Made[] = [];
   constructor() { FakeWorker.all.push(this); }
   postMessage(message: Made) { this.sent.push(message); }
@@ -14,12 +15,14 @@ class FakeWorker {
 }
 let context: { state: string };
 let created = 0;
+let ends = true;
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetModules();
   FakeWorker.all = [];
   created = 0;
+  ends = true;
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v), removeItem: (k: string) => saved.delete(k) });
   vi.stubGlobal("location", { href: "https://madi.test/" });
@@ -34,7 +37,7 @@ beforeEach(() => {
     resume() { return Promise.resolve(); }
     createBuffer(_: number, length: number, rate: number) { created++; return { duration: length / rate, copyToChannel() {} }; }
     createBufferSource() {
-      const source = { onended: null as null | (() => void), connect() {}, stop() {}, start() { if (context.state === "running") setTimeout(() => source.onended?.(), 500); } };
+      const source = { onended: null as null | (() => void), connect() {}, stop() {}, start() { if (context.state === "running" && ends) setTimeout(() => source.onended?.(), 500); } };
       return source;
     }
   });
@@ -61,6 +64,13 @@ test("끈 뒤에 늦게 온 말은 새로 켠 것과 섞이지 않는다", async
   butler.turnOn();
   FakeWorker.all.at(-1)!.tell({ t: "ready", ms: 500, gpu: true });
   expect(butler.now().t).toBe("on");
+  // 먼저 끈 일꾼의 오류가 늦게 와도 새 일꾼은 그대로다.
+  const mine = FakeWorker.all.at(-1)!;
+  const closed = vi.spyOn(mine, "terminate");
+  worker.onerror!({ message: "late" });
+  expect([butler.now().t, closed.mock.calls.length]).toEqual(["on", 0]);
+  mine.onerror!({ message: "now" });
+  expect([butler.now().t, closed.mock.calls.length]).toEqual(["off", 1]);
 });
 
 test("소리가 막혀 끝나지 않으면 읽은 것으로 치지 않는다", async () => {
@@ -74,4 +84,25 @@ test("소리가 막혀 끝나지 않으면 읽은 것으로 치지 않는다", a
   const blocked = butler.play(making, () => true);
   await vi.advanceTimersByTimeAsync(3_000);
   expect(await blocked).toBe(false);
+});
+
+test("소리 길이 열려 있어도 끝났다는 신호가 없으면 기기 목소리로 읽는다", async () => {
+  const read: string[] = [];
+  class Words { onstart?: () => void; onend?: () => void; constructor(public text: string) {} }
+  const speechSynthesis = { getVoices: () => [], cancel() {}, speak: (words: Words) => { read.push(words.text); setTimeout(() => { words.onstart?.(); words.onend?.(); }, 100); } };
+  vi.stubGlobal("window", { speechSynthesis });
+  vi.stubGlobal("speechSynthesis", speechSynthesis);
+  vi.stubGlobal("SpeechSynthesisUtterance", Words);
+  const { worker } = await turnedOn();
+  const { speak } = await import("../src/web/voice");
+  ends = false;
+  const spoken = speak("하나입니다.");
+  await vi.advanceTimersByTimeAsync(0);
+  worker.tell(sound(worker.makes("하나입니다.")[0]!.id));
+  await vi.advanceTimersByTimeAsync(2_400);
+  expect(read).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(context.state).toBe("running");
+  expect(await spoken).toBe(true);
+  expect(read).toEqual(["하나입니다."]);
 });
