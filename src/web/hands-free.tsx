@@ -5,7 +5,7 @@ import { type Answering, api, ApiError } from "./api";
 import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, hush, myVoice, pitch, prime, saveVoice, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, hush, myVoice, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -53,6 +53,9 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 소리 내어 말할 때마다 올라간다. 새로 말하기 시작했으면 앞의 말은 끝난 뒤의 일을 하지 않는다. */
   const turn = useRef(0);
   const breakable = useRef(false);
+  /** 소리가 막혀 읽지 못한 대답. 누르면 읽는다. */
+  const [unheard, setUnheard] = useState<(() => void) | null>(null);
+  const [ready, setReady] = useState(soundReady);
   const now = useRef({ chat, onSay });
   now.current = { chat, onSay };
   /** 마이크나 키처럼 직접 풀어야 하는 문제 */
@@ -75,8 +78,10 @@ export function HandsFree({ working, last, chat, onSay }: {
     breakable.current = canBreak && !/자비스|jarvis/i.test(text);
     ear.current?.open(breakable.current, "breakIn");
     setPhase("speaking");
-    await speak(text);
+    setUnheard(null);
+    const heard = await speak(text);
     if (my !== turn.current) return;
+    if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
     if (mine === round.current) wait(more);
   };
@@ -94,6 +99,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     round.current++;
     breakable.current = false;
     waiting.current = false;
+    setUnheard(null);
     hush();
     wait(false);
   };
@@ -142,15 +148,17 @@ export function HandsFree({ working, last, chat, onSay }: {
       if (!mic) return;
       if (!mic.running()) setPhase((p) => (p === "standby" || p === "awake" ? "blocked" : p));
       else setPhase((p) => (p === "blocked" ? "standby" : p));
+      setReady(soundReady());
       if (awakeUntil.current && Date.now() > awakeUntil.current) wait(false);
     }, 500);
-    // iPhone은 화면을 한 번 눌러야 소리를 내고 소리 크기를 재게 해 준다.
+    // iPhone은 화면을 한 번 눌러야 소리를 내고 소리 크기를 재게 해 준다. 손가락을 댈 때가 아니라 뗄 때만 누른 것으로 친다.
     const touch = () => { ear.current?.resume(); prime(); };
-    addEventListener("pointerdown", touch);
+    const TOUCHES = ["touchend", "click", "keydown"] as const;
+    TOUCHES.forEach((type) => addEventListener(type, touch));
     return () => {
       gone.current = dead = true;
       clearInterval(timer);
-      removeEventListener("pointerdown", touch);
+      TOUCHES.forEach((type) => removeEventListener(type, touch));
       ear.current?.close();
       ear.current = null;
       hush();
@@ -215,6 +223,7 @@ export function HandsFree({ working, last, chat, onSay }: {
         <span class={`meter ${phase}`} ref={meter} aria-hidden="true" />
         <p role="status">{WORDS[phase]}</p>
         <div class="row">
+          {unheard && phase !== "speaking" && <button class="plain" onClick={() => { prime(); unheard(); }}>소리로 듣기</button>}
           {phase === "speaking" && <button class="plain" onClick={hush}>그만 읽기</button>}
           <button class="plain" onClick={leave}>닫기</button>
         </div>
@@ -224,7 +233,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   return (
     <div class="hands-free" role="status">
       <span class="meter" ref={meter} aria-hidden="true" />
-      <p>{problem || WORDS[phase]}</p>
+      <p>{problem || (phase === "standby" && !ready ? "\"자비스\"라고 불러 주세요. 화면을 한 번 눌러야 소리로 대답합니다" : WORDS[phase])}</p>
+      {unheard && !problem && <button class="plain" onClick={() => { prime(); setTalking(true); unheard(); }}>소리로 듣기</button>}
       {problem && <button class="plain" onClick={() => setTries((n) => n + 1)}>다시 듣기</button>}
     </div>
   );

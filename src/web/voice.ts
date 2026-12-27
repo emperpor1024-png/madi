@@ -7,16 +7,28 @@ const microphone = () => navigator.mediaDevices.getUserMedia({ audio: { echoCanc
   throw new Error(error.name === "NotAllowedError" ? "마이크가 막혀 있습니다. 브라우저의 사이트 설정에서 마이크를 허용해 주세요." : "마이크를 쓸 수 없습니다.");
 });
 
+/** 마이크를 켠 iPhone은 소리를 작게 하거나 귀에 대는 쪽으로 내보낼 때가 있다. 말하고 듣는 앱이라고 알려 스피커로 돌린다. */
+function useSpeaker() {
+  const session = (navigator as { audioSession?: { type: string } }).audioSession;
+  try { if (session) session.type = "play-and-record"; } catch { /* 이 브라우저가 고르는 대로 둔다. */ }
+}
+
 const recordType = () => ["audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t));
 
 function meterOf(stream: MediaStream) {
   const context = new AudioContext();
   const analyser = context.createAnalyser();
-  context.createMediaStreamSource(stream).connect(analyser);
+  let source = context.createMediaStreamSource(stream);
+  source.connect(analyser);
   void context.resume();
   const samples = new Float32Array(analyser.fftSize);
   return {
     context,
+    listen(next: MediaStream) {
+      source.disconnect();
+      source = context.createMediaStreamSource(next);
+      source.connect(analyser);
+    },
     level() {
       analyser.getFloatTimeDomainData(samples);
       return Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
@@ -40,6 +52,8 @@ const MAX_PER_MINUTE = 15;
 const BREAK_IN_MS = 2_500;
 /** 대답을 끊으려는 말을 듣느라 다음에 시킬 몫까지 쓰지 않게 남겨 둔다. */
 const KEPT_FOR_TALK = 5;
+/** 기기 목소리로 말하고 나면 iPhone이 마이크를 막아 둘 때가 있다. 이만큼 지나도 막혀 있으면 다시 연다. */
+const MUTED_MS = 700;
 
 export interface Ear {
   /** talk면 말이 끝났다고 보기까지 조금 더 기다린다. breakIn이면 대답하는 중에 부르는지만 듣는다. */
@@ -51,9 +65,12 @@ export interface Ear {
 
 /** 마이크를 열어 두고 말소리가 날 때마다 그 한 토막을 넘긴다. */
 export async function openEar(on: { onLevel(level: number): void; onSpeech(): void; onHeard(audio: Blob): void; onEnd(): void }): Promise<Ear> {
-  const stream = await microphone();
+  let stream = await microphone();
+  useSpeaker();
   const type = recordType();
-  const { context, level: measure } = meterOf(stream);
+  const { context, level: measure, listen } = meterOf(stream);
+  let mutedSince = 0;
+  let renewing = false;
   let open = false;
   let closed = false;
   let mode: "call" | "talk" | "breakIn" = "call";
@@ -84,6 +101,10 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   const timer = setInterval(() => {
     if (!open || context.state !== "running") return;
     const now = Date.now();
+    // 대답하는 중에 다시 열면 말이 끊길 수 있어, 다 말한 뒤에 연다.
+    if (!stream.getAudioTracks()[0]?.muted || mode === "breakIn") mutedSince = 0;
+    else if (!mutedSince) mutedSince = now;
+    else if (now - mutedSince > MUTED_MS && !renewing) void renew();
     const level = measure();
     on.onLevel(level);
     const loud = level > Math.max(0.01, quiet * 3);
@@ -116,7 +137,28 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
     void context.close();
   };
-  stream.getTracks().forEach((t) => { t.onended = () => { close(); on.onEnd(); }; });
+  const watch = () => stream.getTracks().forEach((t) => { t.onended = () => { close(); on.onEnd(); }; });
+  const renew = async () => {
+    renewing = true;
+    cut(false);
+    stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    try {
+      stream = await microphone();
+      if (closed) return stream.getTracks().forEach((t) => t.stop());
+      useSpeaker();
+      listen(stream);
+      watch();
+      stream.getTracks().forEach((t) => { t.enabled = open; });
+      if (open) begin();
+    } catch {
+      close();
+      on.onEnd();
+    } finally {
+      renewing = false;
+      mutedSince = 0;
+    }
+  };
+  watch();
   return {
     open(value, listenFor = "call") {
       // 대답하는 중에 녹음하던 것에는 제 목소리가 섞여 있어, 듣는 까닭이 바뀌면 버리고 새로 시작한다.
@@ -136,14 +178,16 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
 }
 
 let primed = false;
-/** iPhone은 누른 순간에 한 번 소리를 내 봐야 그 뒤로 혼자 말할 수 있다. */
+/** 눌러서 소리를 풀었는지. 아니면 iPhone은 대답을 소리 없이 넘긴다. */
+export const soundReady = () => primed || !("speechSynthesis" in window);
+/** iPhone은 누른 순간에 한 번 소리를 내 봐야 그 뒤로 혼자 말할 수 있다. 정말 풀렸을 때만 풀린 것으로 친다. */
 export function prime() {
   butler.prime();
-  if (primed || !("speechSynthesis" in window)) return;
-  primed = true;
-  const hush = new SpeechSynthesisUtterance(" ");
-  hush.volume = 0;
-  speechSynthesis.speak(hush);
+  if (soundReady()) return;
+  const test = new SpeechSynthesisUtterance(" ");
+  test.volume = 0;
+  test.onstart = test.onend = () => { primed = true; };
+  speechSynthesis.speak(test);
 }
 
 const LONGEST = 500;
@@ -197,27 +241,28 @@ export function hush() {
   window.speechSynthesis?.cancel();
 }
 
-/** 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막힌 브라우저에서는 곧바로 끝난다. */
-export async function speak(text: string): Promise<void> {
-  if (!text) return;
+/** 한 문장씩 숨을 두고 다 읽을 때까지 기다린다. 소리가 막혀 한마디도 내지 못했으면 false다. */
+export async function speak(text: string): Promise<boolean> {
+  if (!text) return true;
   hush();
   const mine = speaking;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
   const made = butler.make(sentences);
   for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
-    if (mine !== speaking) return;
+    if (mine !== speaking) return true;
     if (await butler.play(made[i], () => mine === speaking)) continue;
-    if (mine !== speaking || !("speechSynthesis" in window)) return;
+    if (mine !== speaking || !("speechSynthesis" in window)) return true;
     // 늦거나 막혔으면 남은 문장은 기기 목소리로 읽는다. 문장마다 목소리가 오가지 않게 한다.
     if (made.length) { butler.stop(); made.length = 0; }
-    if (await say(sentence)) continue;
+    if (await say(sentence)) { primed = true; continue; }
     // 한 문장이 막혔다고 뒤를 조용히 빠뜨리지 않는다. 남은 것을 한 번에 이어 읽어 본다.
     if (i && mine === speaking) {
       await say(sentences.slice(i).join(" "));
     }
-    return;
+    return i > 0 || mine !== speaking;
   }
+  return true;
 }
 
 /** 소리를 내지 못했으면 false */

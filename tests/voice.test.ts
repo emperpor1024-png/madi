@@ -45,3 +45,15 @@ test("읽는 도중에 멈추면 남은 문장을 읽지 않는다", async () =>
   await whole;
   expect(read).toEqual(["하나입니다."]);
 });
+
+test("한마디도 소리 나지 않았으면 알린다", async () => {
+  const { speak } = await load();
+  const spoken = speak("안녕하세요.");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await spoken).toBe(true);
+  // 누르지 않은 iPhone은 아무 신호 없이 말을 버린다.
+  (window as unknown as { speechSynthesis: { speak(): void } }).speechSynthesis.speak = () => undefined;
+  const dropped = speak("안녕하세요.");
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(await dropped).toBe(false);
+});
