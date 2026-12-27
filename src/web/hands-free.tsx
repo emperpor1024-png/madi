@@ -32,6 +32,9 @@ export const handsFree = {
 /** 말이 끝난 때부터 글로 바뀔 때(wrote), 답이 올 때(said), 저장된 답이 화면에 올 때(saved)까지의 ms */
 interface Timed { from: number; wrote?: number; said?: number; saved?: number }
 
+/** 이보다 긴 대답은 한눈에 들어오게 글자를 줄인다. */
+const LONG_ANSWER = 90;
+
 type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting" | "limited";
 const WORDS: Record<Phase, string> = {
   opening: "마이크를 켜는 중", standby: "\"자비스\"라고 부르세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
@@ -300,7 +303,7 @@ export function HandsFree({ working, last, chat, onSay }: {
   if (talking) {
     return (
       <div class="talk" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="말로 시키기" onKeyDown={(e) => { if (e.key === "Escape") leave(); }}>
-        <div class="said">
+        <div class={answer.length > LONG_ANSWER ? "said long" : "said"}>
           {asked && <p class="asked">{asked}</p>}
           {answer && <Markdown text={answer} />}
         </div>
