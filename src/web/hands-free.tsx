@@ -309,7 +309,7 @@ export function HandsFreeSetting() {
         <span class={on ? "on" : ""}>{on ? "켜짐" : "꺼짐"}</span>
         {canRecord && <button class="plain" onClick={() => { handsFree.save(!on); setOn(!on); }}>{on ? "끄기" : "켜기"}</button>}
       </div>
-      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Cloudflare로 보냅니다. 부른 뒤의 말은 Groq으로 보내고, Groq 키가 없으면 OpenAI로 보냅니다. 한쪽이 안 되면 다른 쪽으로 보냅니다. 마디에는 녹음을 남기지 않습니다.</p>
+      <p class="hint">대화 화면이 열려 있는 동안 늘 듣고, 부르면 말하는 화면으로 바뀌어 소리로 대답합니다. 부르지 않은 말소리도 "자비스"인지 가리려고 Cloudflare로 보냅니다. 부른 뒤의 말은 Groq으로 보내고, Groq 키가 없으면 OpenAI로 보냅니다. 한쪽이 안 되거나 늦으면 다른 쪽으로도 보냅니다. 마디에는 녹음을 남기지 않습니다.</p>
       {list.length > 0 && (
         <div class="head">
           <label>목소리 <select value={mine} onChange={(e) => { saveVoice(e.currentTarget.value); setMine(e.currentTarget.value); setHeight(pitch.mine()); void speak(SAMPLE); }}>
