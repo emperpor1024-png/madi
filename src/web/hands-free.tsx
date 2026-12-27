@@ -7,7 +7,7 @@ import { butler } from "./butler";
 import { onIphone } from "./device";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, pitch, prepare, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, fetchReadyMade, hush, GREETING, INTERRUPTED, isReadyMade, myVoice, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -29,12 +29,23 @@ export const handsFree = {
   },
 };
 
+/** 말이 끝난 때부터 글로 바뀔 때(wrote), 답이 올 때(said), 저장된 답이 화면에 올 때(saved)까지의 ms */
+interface Timed { from: number; wrote?: number; said?: number; saved?: number }
+
 type Phase = "opening" | "standby" | "awake" | "writing" | "thinking" | "speaking" | "blocked" | "resting" | "limited";
 const WORDS: Record<Phase, string> = {
   opening: "마이크를 켜는 중", standby: "\"자비스\"라고 부르세요", awake: "네, 말씀하세요", writing: "알아듣는 중",
   thinking: "생각하는 중", speaking: "\"자비스\"라고 하면 멈춥니다", blocked: "화면을 한 번 눌러 주세요",
   resting: "연결이 고르지 않아 잠시 뒤 다시 듣습니다", limited: "음성 무료 한도에 걸려 잠시 뒤 다시 듣습니다",
 };
+
+let warmed = 0;
+/** 말을 시작하면 서버와의 연결을 미리 열어, 말이 끝난 뒤 다시 잇느라 늦지 않게 한다. 정해진 파일만 받아 서버 일은 시키지 않는다. */
+function warmUp() {
+  if (Date.now() - warmed < 15_000) return;
+  warmed = Date.now();
+  void fetch("/manifest.webmanifest", { method: "HEAD", cache: "no-store" }).catch(() => undefined);
+}
 
 /** 앱 아이콘과 같은 대나무 마디. 목소리가 클수록 마디가 넓어지고, 생각할 때는 아래에서 위로 자란다. */
 const JOINTS = [.5, .8, 1, .7, .45];
@@ -64,7 +75,7 @@ export function HandsFree({ working, last, chat, onSay }: {
   const turn = useRef(0);
   const breakable = useRef(false);
   /** 말이 끝난 때와, 그 말이 글로 바뀌기까지 걸린 시간. 첫소리가 나면 함께 기록하고 비운다. */
-  const clock = useRef<{ from: number; wrote?: number } | null>(null);
+  const clock = useRef<Timed | null>(null);
   /** 불렀는지 가리려고 보내는 중인 소리. 듣기를 그만두면 보내다가도 멈춘다. */
   const sending = useRef<AbortController | null>(null);
   /** 지금 읽는 대답을 불러서 끊을 수 있는지 */
@@ -119,7 +130,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
       sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
-    api.sound({ heard, again, wrote: timed?.wrote, first, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
+    api.sound({ heard, again, wrote: timed?.wrote, said: timed?.said, saved: timed?.saved, first, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -166,7 +177,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       try {
         const opened = await openEar({
           onLevel: (level) => meter.current?.style.setProperty("--level", String(Math.min(1, level * 8))),
-          onSpeech: () => { if (awakeUntil.current) awakeUntil.current = Date.now() + SPEAKING_MS; },
+          onSpeech: () => { warmUp(); if (awakeUntil.current) awakeUntil.current = Date.now() + SPEAKING_MS; },
           onHeard: (audio) => void (breakable.current ? breakIn(audio) : hear(audio)),
           // 전화가 오거나 이어폰을 뺀 것이다. 스스로 다시 연다.
           onEnd: () => { if (!dead) { stop("마이크가 끊겨 다시 여는 중입니다."); setTimeout(() => { if (!dead) setTries((n) => n + 1); }, REOPEN_MS); } },
@@ -210,16 +221,23 @@ export function HandsFree({ working, last, chat, onSay }: {
     };
   }, [tries]);
 
-  /** 답을 저장하는 사이에 소리를 미리 만든다. */
-  const early = (answer: Answering): Answering => (onEvent) => answer((event) => {
-    if (event.t === "saying" && waiting.current) prepare(spoken(event.text));
+  /** 답이 저장되어 화면에 오기를 기다리지 않고, 답이 나오자마자 읽는다. */
+  const early = (answer: Answering, timed: Timed): Answering => (onEvent) => answer((event) => {
+    if (event.t === "saying") {
+      timed.said = Date.now() - timed.from;
+      if (waiting.current) {
+        waiting.current = false;
+        setAnswer(event.text);
+        void say(spoken(event.text), true, true);
+      }
+    } else if (event.t === "message") timed.saved = Date.now() - timed.from;
     onEvent(event);
   });
 
   async function hear(audio: Blob) {
     const awake = awakeUntil.current > 0;
     const mine = round.current;
-    const timed: { from: number; wrote?: number } = { from: Date.now() };
+    const timed: Timed = { from: Date.now() };
     // 글로 바꾸는 동안 시간이 다 돼 화면이 접히지 않게 한다.
     awakeUntil.current = 0;
     ear.current?.open(false);
@@ -243,7 +261,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       if (!answer) return void (await say(GREETING));
       setPhase("thinking");
       waiting.current = true;
-      if (!(await now.current.onSay(text, early(answer))) && !gone.current && mine === round.current) {
+      if (!(await now.current.onSay(text, early(answer, timed))) && !gone.current && waiting.current && mine === round.current) {
         waiting.current = false;
         await say("보내지 못했습니다. 다시 말씀해 주세요.");
       }

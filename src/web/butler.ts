@@ -178,9 +178,8 @@ export const butler = {
       started?.();
     });
   },
-  /** keep이면 만들고 있는 것은 두고 나오던 소리만 끊는다. */
-  stop(keep = false) {
-    if (!keep) worker?.postMessage({ t: "drop", upTo: last } satisfies ToWorker);
+  stop() {
+    worker?.postMessage({ t: "drop", upTo: last } satisfies ToWorker);
     playing?.stop();
     playing = undefined;
   },

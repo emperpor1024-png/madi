@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { Gate } from "../src/server/engine/gate";
 import { defineTool } from "../src/server/engine/tool";
@@ -635,8 +635,11 @@ test("부르는지 듣는 데는 Cloudflare를, 시키는 말에는 Groq을 먼�
   h.env.AI = { run: async (_, input) => { asked.push(input as never); if (full) throw new Error(full); return { text: "자비스" }; } };
   h.state.speech = "자비스";
   h.state.heard = null;
-  for (const mode of ["call", "break"]) expect(JSON.parse((await hear(mode)).text).called, mode).toBe(true);
+  expect(JSON.parse((await hear("break")).text).called).toBe(true);
   expect(h.state.heard).toBeNull();
+  // 부르는 말은 처음부터 함께 맡긴다.
+  expect(JSON.parse((await hear("call")).text).called).toBe(true);
+  await vi.waitFor(() => expect(h.state.heard).not.toBeNull());
   expect(asked).toMatchObject([{ audio: "AQID", vad_filter: true }, { audio: "AQID" }]);
 
   expect(JSON.parse((await hear("awake")).text).called).toBe(true);
@@ -674,29 +677,35 @@ test("부르는지 듣는 데는 Cloudflare를, 시키는 말에는 Groq을 먼�
 
 test("받아쓰기가 늦으면 다른 쪽에도 맡겨 먼저 온 것을 쓴다", async () => {
   const hear = (mode: string) => h.call("POST", `/voice/${mode}`, new Blob([new Uint8Array([1, 2, 3])]), { "content-type": "audio/mp4" });
+  // 앞의 시험에서 쓴 1분 몫이 풀린 뒤로 옮긴다.
+  const real = Date.now;
+  const later = vi.spyOn(Date, "now").mockImplementation(() => real() + 61_000);
   let runs = 0;
   let done = () => {};
   h.env.AI = { run: () => { runs++; return new Promise((resolve) => { done = () => resolve({ text: "" }); }); } };
   h.state.speech = "자비스";
   h.state.heard = null;
-  expect(JSON.parse((await hear("call")).text).called).toBe(true);
-  expect([runs, !!h.state.heard]).toEqual([1, true]);
-  // 읽는 대답이 새어 들어와 자주 보내는 때에는 Groq의 하루 몫을 쓰지 않고 기다린다.
-  h.state.heard = null;
-  const waiting = hear("break");
-  await new Promise((next) => setTimeout(next, 900));
-  expect(h.state.heard).toBeNull();
-  done();
-  expect(JSON.parse((await waiting).text).called).toBe(false);
-  // 텔레비전 소리처럼 자꾸 들려도 1분에 네 번까지만 함께 맡긴다.
-  for (let i = 0; i < 3; i++) await hear("call");
-  h.state.heard = null;
-  const last = hear("call");
-  await new Promise((next) => setTimeout(next, 900));
-  expect(h.state.heard).toBeNull();
-  done();
-  await last;
-  delete h.env.AI;
+  try {
+    expect(JSON.parse((await hear("call")).text).called).toBe(true);
+    expect([runs, !!h.state.heard]).toEqual([1, true]);
+    // 대답을 읽는 중에는 조금 기다렸다가 맡긴다.
+    h.state.heard = null;
+    const waiting = hear("break");
+    await new Promise((next) => setTimeout(next, 600));
+    expect(h.state.heard).toBeNull();
+    expect(JSON.parse((await waiting).text).called).toBe(true);
+    // 텔레비전 소리처럼 자꾸 들려도 1분에 네 번까지만 함께 맡긴다.
+    for (let i = 0; i < 3; i++) await hear("call");
+    h.state.heard = null;
+    const last = hear("call");
+    await new Promise((next) => setTimeout(next, 600));
+    expect(h.state.heard).toBeNull();
+    done();
+    expect(JSON.parse((await last).text).called).toBe(false);
+  } finally {
+    later.mockRestore();
+    delete h.env.AI;
+  }
 });
 
 test("소리 기록에는 정해 둔 값만 받는다", async () => {

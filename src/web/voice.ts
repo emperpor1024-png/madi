@@ -295,22 +295,10 @@ let speaking = 0;
 
 const linesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf).flatMap((s, i) => (i ? [s] : openingOf(s)));
 
-let prepared: { text: string; made: ReturnType<typeof butler.make> } | undefined;
-/** 곧 읽을 말의 소리를 미리 만들기 시작한다. 같은 말로 speak을 부르면 그것을 쓴다. */
-export function prepare(text: string) {
-  if (!text) return;
-  prepared = { text, made: butler.make(linesOf(text)) };
-}
-
-/** 읽던 것을 멈춘다. 미리 만들던 것도 버린다. */
+/** 읽던 것을 멈춘다. */
 export function hush() {
-  prepared = undefined;
-  quieten(false);
-}
-
-function quieten(keep: boolean) {
   speaking++;
-  butler.stop(keep);
+  butler.stop();
   opener?.pause();
   endFile?.();
   window.speechSynthesis?.cancel();
@@ -322,15 +310,13 @@ function quieten(keep: boolean) {
  */
 export async function speak(text: string, on: { sentence?(sentence: string): void; device?(): Promise<void>; again?(): void; started?(): void } = {}): Promise<boolean> {
   if (!text) return true;
-  const early = prepared?.text === text && prepared.made.length ? prepared.made : undefined;
-  prepared = undefined;
-  quieten(!!early);
+  hush();
   const mine = speaking;
   if (isReadyMade(text) && (await playFile(READY_MADE[text]!, on.started) || mine !== speaking)) return true;
   await butler.ready();
   if (mine !== speaking) return true;
   const sentences = linesOf(text);
-  const made = early ?? butler.make(sentences);
+  const made = butler.make(sentences);
   let device = false;
   for (const [i, sentence] of sentences.entries()) {
     if (i) await new Promise((done) => setTimeout(done, BREATH_MS));

@@ -161,7 +161,7 @@ export type ChatEvent =
   | { t: "heard"; text: string; called: boolean }
   | { t: "chat"; id: string }
   | { t: "tool"; label: string }
-  /** 말로 물은 것의 답. 저장이 끝나 message가 오기 전에 소리를 미리 만들 수 있게 먼저 보낸다. */
+  /** 말로 물은 것의 답. 저장이 끝나 message가 오기 전에 읽기 시작할 수 있게 먼저 보낸다. */
   | { t: "saying"; text: string }
   | { t: "approval"; approval: Approval }
   | { t: "message"; message: Message };

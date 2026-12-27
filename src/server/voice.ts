@@ -52,17 +52,19 @@ function certain({ text, segments }: Heard, strict: boolean): string {
   return (kept ?? text ?? "").trim();
 }
 
-/** 받아쓰기는 가끔 2~3초씩 걸린다. 이만큼 기다려도 안 오면 다른 쪽에도 함께 맡기고 먼저 온 것을 쓴다. */
-const HEDGE_MS = { call: 500, talk: 700 };
-/** 부르는지 듣다가 Groq에도 맡기는 횟수. 텔레비전 소리에 하루 100번을 다 쓰지 않게 한다. 서버가 새로 뜨면 다시 세므로 어림이다. */
-const HEDGES_PER_MINUTE = 4;
-const HEDGES_PER_DAY = 40;
-let hedged: number[] = [];
+/**
+ * 먼저 맡긴 쪽이 이만큼 기다려도 안 오면 다른 쪽에도 맡기고 먼저 온 것을 쓴다. Cloudflare는 가끔 2~9초씩 걸린다(2026-12-27 기록).
+ * 부르는 말은 짧아 Groq이 0.3초쯤에 끝내므로 처음부터 함께 맡긴다. 대답을 읽는 중에는 제 목소리 때문에 자주 보내므로 조금 기다린다.
+ */
+const HEDGE_MS = { call: 0, break: 1_000, talk: 700 };
+/** 듣기만 하는 때에 Groq에도 맡기는 횟수. 텔레비전 소리에 하루 100번을 다 쓰지 않게 한다. 서버가 새로 뜨면 다시 세므로 어림이다. */
+const HEDGES = { call: { minute: 4, day: 40 }, break: { minute: 3, day: 20 } };
+const hedged: Record<keyof typeof HEDGES, number[]> = { call: [], break: [] };
 
-function mayHedge(now = Date.now()): boolean {
-  hedged = hedged.filter((t) => t > now - 86_400_000);
-  if (hedged.length >= HEDGES_PER_DAY || hedged.filter((t) => t > now - 60_000).length >= HEDGES_PER_MINUTE) return false;
-  hedged.push(now);
+function mayHedge(kind: keyof typeof HEDGES, now = Date.now()): boolean {
+  const past = (hedged[kind] = hedged[kind].filter((t) => t > now - 86_400_000));
+  if (past.length >= HEDGES[kind].day || past.filter((t) => t > now - 60_000).length >= HEDGES[kind].minute) return false;
+  past.push(now);
   return true;
 }
 
@@ -89,8 +91,8 @@ export async function transcribe(keys: KeyStore, request: Request, { ai, strict 
   if (calling && audio.byteLength > MAX_CALL_BYTES) return "";
 
   const ways: (() => Promise<Tried>)[] = [() => byKey(keys, new File([audio], `voice.${ending}`, { type })), ...(ai ? [() => byCloudflare(ai, audio)] : [])];
-  // 대답을 읽는 중에는 제 목소리 때문에 자주 보내므로 함께 맡기지 않는다.
-  const results = await firstHeard(calling ? ways.reverse() : ways, calling ? HEDGE_MS.call : HEDGE_MS.talk, () => !strict && (!calling || mayHedge()));
+  const kind = !calling ? "talk" : strict ? "break" : "call";
+  const results = await firstHeard(calling ? ways.reverse() : ways, HEDGE_MS[kind], () => kind === "talk" || mayHedge(kind));
   const heard = results.find((r) => r && "heard" in r);
   if (heard && "heard" in heard) return certain(heard.heard, strict).slice(0, 8000);
   // 한도에 걸린 것이 하나라도 있으면 그렇게 알린다. 기다리면 풀리기 때문이다.
@@ -100,6 +102,9 @@ export async function transcribe(keys: KeyStore, request: Request, { ai, strict 
   if (failed === 429) throw new UserError("음성 무료 한도에 걸렸습니다. 잠시 후 다시 해 주세요.", 429);
   throw new UserError("말을 글로 바꾸지 못했습니다. 다시 해 주세요.", 502);
 }
+
+/** 이보다 늦으면 답을 받아도 늦었으니 다른 쪽으로 해 본다. */
+const CLOUDFLARE_TIMEOUT_MS = 6_000;
 
 type Tried = { heard: Heard } | { status: number } | undefined;
 
@@ -113,7 +118,10 @@ function firstHeard(ways: (() => Promise<Tried>)[], patience: number, mayOverlap
       clearTimeout(timer);
       const way = ways[started++];
       if (!way) return;
-      if (started < ways.length) timer = setTimeout(() => { if (mayOverlap()) next(); }, patience);
+      if (started < ways.length) {
+        if (!patience && mayOverlap()) queueMicrotask(next);
+        else if (patience) timer = setTimeout(() => { if (mayOverlap()) next(); }, patience);
+      }
       way().then((result) => {
         results.push(result);
         if ((result && "heard" in result) || results.length === ways.length) { clearTimeout(timer); resolve(results); }
@@ -157,7 +165,8 @@ async function byCloudflare(ai: NonNullable<Env["AI"]>, audio: ArrayBuffer): Pro
   const since = Date.now();
   try {
     // 말소리가 아닐 확률을 늘 0으로 알려 주므로, 말소리가 아닌 데는 미리 걸러 달라고 한다.
-    const heard = await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), language: "ko", initial_prompt: NAME, vad_filter: true });
+    const late = new Promise<never>((_, fail) => setTimeout(() => fail(new Error("late")), CLOUDFLARE_TIMEOUT_MS));
+    const heard = await Promise.race([late, ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), language: "ko", initial_prompt: NAME, vad_filter: true })]);
     // 하루 무료 몫을 얼마나 쓰는지 보려고 수만 남긴다.
     const { transcription_info: info, usage } = heard as { transcription_info?: { duration?: number }; usage?: { neurons?: number } };
     console.log("voice cloudflare", info?.duration, "s", usage?.neurons, "neurons", Date.now() - since, "ms");

@@ -217,8 +217,8 @@ const Sound = z.strictObject({
   heard: z.boolean(), ms: z.number().int(), letters: z.number().int(), ready: z.boolean(), voices: z.number().int(),
   greeting: z.boolean().optional(), again: z.boolean().optional(), butler: z.enum(["off", "getting", "starting", "on"]).optional(),
   mic: z.enum(["live", "muted", "off"]).optional(),
-  /** 말이 끝났다고 본 때부터 글로 바뀔 때까지, 첫소리가 날 때까지 */
-  wrote: z.number().int().optional(), first: z.number().int().optional(),
+  /** 말이 끝났다고 본 때부터 글로 바뀔 때, 답이 올 때, 저장된 답이 올 때, 첫소리가 날 때까지 */
+  wrote: z.number().int().optional(), said: z.number().int().optional(), saved: z.number().int().optional(), first: z.number().int().optional(),
   session: z.enum(["auto", "playback", "transient", "transient-solo", "ambient", "play-and-record", "none"]), app: z.boolean(), build: z.string().regex(/^[\w.-]{1,40}$/),
 });
 // 소리가 나지 않는 기기를 찾으려고, 말하려던 것이 실제로 읽혔는지만 기록에 남긴다.

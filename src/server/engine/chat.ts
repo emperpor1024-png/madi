@@ -94,7 +94,7 @@ export async function answer(
       onTool: (label) => emit({ t: "tool", label }),
       onApproval: (approval: Approval) => emit({ t: "approval", approval }),
     }));
-    // 저장하는 동안 화면이 소리를 미리 만들게 한다. 보여 주고 읽는 것은 저장한 뒤에 온다.
+    // 저장하는 동안 화면이 먼저 읽기 시작하게 한다.
     if (spoken && !meta.approvals.length) emit({ t: "saying", text: content });
     if (llm.current().label !== targets[0]!.label) meta.answeredBy = llm.current().label;
   } catch (error) {
