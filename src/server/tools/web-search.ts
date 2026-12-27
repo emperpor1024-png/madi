@@ -38,9 +38,11 @@ export const webSearch = defineTool({
     if (!response.ok) throw new UserError("검색 서비스가 응답하지 않습니다.");
 
     const results = (((await response.json()) as SearchResponse).results ?? []).filter((r) => /^https?:\/\//i.test(r.url) && URL.canParse(r.url));
+    // Groq 무료는 1분에 8,000토큰이고 첫 요청이 약 3,500토큰이다. 말로 물으면 두 번째 요청까지 그 안에 들도록 적게 읽힌다.
+    const [most, letters] = ctx.brief ? [3, 300] : [5, 700];
     return {
       outsideText: true,
-      data: { results: results.map(({ title, url, content }) => ({ title, url, content: content.slice(0, 700) })) },
+      data: { results: results.slice(0, most).map(({ title, url, content }) => ({ title, url, content: content.slice(0, letters) })) },
       summary: `검색 결과 ${results.length}건`,
       report: results.length
         ? `"${query}" 검색 결과입니다.\n\n${results.map((r) => `- **${r.title.replace(/[*\n]/g, " ")}**: ${r.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")}`

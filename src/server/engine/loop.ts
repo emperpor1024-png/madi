@@ -25,6 +25,8 @@ interface Turn {
   chatId: string | null;
   /** 볼 사람이 없어 승인을 받을 수 없다. */
   unattended?: boolean;
+  /** 말로 물어 짧게 답할 차례인지 */
+  brief?: boolean;
   messages: LlmMessage[];
   onTool(label: string): void;
   onApproval(approval: Approval): void;
@@ -83,7 +85,7 @@ export async function runTurn(turn: Turn): Promise<string> {
       if (tool) turn.onTool(tool.label);
 
       const outcome = await turn.gate.request(call.function.name, call.function.arguments, {
-        chatId: turn.chatId, sawOutsideText: taint.outside, sawPersonal: taint.personal, unattended: turn.unattended,
+        chatId: turn.chatId, sawOutsideText: taint.outside, sawPersonal: taint.personal, unattended: turn.unattended, brief: turn.brief,
         found: traces.filter((t) => t.tool === "web_search").flatMap((t) => t.sources ?? []),
       });
       const label = tool?.label ?? call.function.name;

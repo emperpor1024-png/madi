@@ -79,7 +79,7 @@ export async function answer(
       },
     }, { quick: spoken, attended: true });
     content = withoutTag(await runTurn({
-      llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId,
+      llm, gate: deps.gate, tools: TOOLS, specs: specsFor(connected), chatId, brief: spoken,
       keepLease: () => lease.keep(),
       hasCards: recent.some((m) => m.meta.approvals?.length),
       personalAllowed: () => llm.current() === targets[0] || policy === "always",

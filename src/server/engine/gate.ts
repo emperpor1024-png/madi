@@ -26,8 +26,8 @@ export class Gate {
     private readonly base: Omit<ToolContext, "sawOutsideText" | "sawPersonal" | "found">,
   ) {}
 
-  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean; found?: Source[]; /** 바로 해도 되는 도구라도 카드를 만든다. */ cardOnly?: boolean }): Promise<Outcome> {
-    const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal, found: turn.found ?? [] };
+  async request(name: string, rawArgs: string, turn: { chatId: string | null; sawOutsideText: boolean; sawPersonal: boolean; unattended?: boolean; found?: Source[]; brief?: boolean; /** 바로 해도 되는 도구라도 카드를 만든다. */ cardOnly?: boolean }): Promise<Outcome> {
+    const ctx = { ...this.base, sawOutsideText: turn.sawOutsideText, sawPersonal: turn.sawPersonal, found: turn.found ?? [], brief: turn.brief };
     const tool = this.tools.find((t) => t.name === name);
     if (!tool) return { kind: "error", message: `없는 도구입니다: ${name}` };
 

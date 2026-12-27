@@ -709,6 +709,20 @@ test("말로 시키면 글로 바꾼 그 요청에서 바로 답하고, 덜 생�
   // 닫으라는 말은 시킨 일이 아니다.
   expect(await say("자비스 고마워", { chatId })).toEqual([{ text: "고마워", called: true }]);
 
+  // 말로 물으면 검색 결과를 적게 읽혀 무료 한도에 덜 걸리게 한다. 찾아본 곳은 모두 남긴다.
+  h.state.moreResults = [1, 2, 3, 4].map((i) => ({ title: `${i}`, url: `https://more.example/${i}`, content: "가".repeat(1000) }));
+  const search = () => { let step = 0; h.state.llm = () => step++ ? { content: "맑습니다." } : { calls: [["web_search", { query: "날씨" }]] }; };
+  const read = () => (JSON.parse(last().messages.at(-1)!.content).results as { content: string }[]).map((r) => r.content.length);
+  search();
+  const spoken = await say("자비스 날씨 찾아봐", { requestId: crypto.randomUUID() });
+  expect(read()).toEqual([expect.any(Number), 300, 300]);
+  expect(spoken.at(-1).message.meta.tools[0].sources).toHaveLength(5);
+  search();
+  await h.call("POST", "/chat", { text: "날씨 찾아봐", requestId: crypto.randomUUID() });
+  expect(read()).toEqual([expect.any(Number), 700, 700, 700, 700]);
+  h.state.moreResults = [];
+  h.state.llm = () => ({ content: "맑습니다." });
+
   await h.call("POST", "/chat", { text: "내일 뭐 있어?", requestId: crypto.randomUUID() });
   expect(last().reasoning_effort).toBeUndefined();
   expect(last().messages.at(-1)!.content).not.toContain("소리로 읽어 준다");

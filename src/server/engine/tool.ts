@@ -15,6 +15,8 @@ export interface ToolContext {
   sawOutsideText: boolean;
   /** 이번 차례에 웹에서 찾은 곳 */
   found: Source[];
+  /** 말로 물어 짧게 답할 차례인지. 많이 읽을수록 무료 한도에 걸려 답이 늦어진다. */
+  brief?: boolean;
   /** 이 대화에 메일, 일정, GitHub 내용이 나왔는지 */
   sawPersonal: boolean;
   /** 승인받아 실행할 때만 있다. 밖에 남기는 고유 표시로 써서, 결과를 모를 때 정말 처리됐는지 찾는다. */
