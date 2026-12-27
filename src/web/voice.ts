@@ -204,9 +204,25 @@ let primed = false;
 let opener: HTMLAudioElement | undefined;
 function openSpeaker() {
   if (!onIphone) return;
-  opener ??= new Audio("/silent.wav");
-  opener.currentTime = 0;
+  opener ??= new Audio();
+  opener.src = "/silent.wav";
   void opener.play().catch(() => undefined);
+}
+
+/** 부르면 하는 대답. 주인이 고른 집사 목소리로 미리 만들어 둔 것이라 바로 나온다. */
+export const GREETING = "말씀하십시오.";
+let endGreeting: (() => void) | undefined;
+/** 파일로 만들어 둔 말을 낸다. 막혔으면 false */
+function playGreeting(): Promise<boolean> {
+  const player = opener ??= new Audio();
+  player.src = "/greeting.m4a";
+  return new Promise((resolve) => {
+    const end = (heard: boolean) => { clearTimeout(limit); player.onended = player.onerror = null; endGreeting = undefined; resolve(heard); };
+    const limit = setTimeout(() => { player.pause(); end(false); }, 3_000);
+    player.onended = endGreeting = () => end(true);
+    player.onerror = () => end(false);
+    player.play().catch(() => end(false));
+  });
 }
 /** 눌러서 소리를 풀었는지. 아니면 iPhone은 대답을 소리 없이 넘긴다. */
 export const soundReady = () => primed || !("speechSynthesis" in window);
@@ -269,6 +285,8 @@ let speaking = 0;
 export function hush() {
   speaking++;
   butler.stop();
+  opener?.pause();
+  endGreeting?.();
   window.speechSynthesis?.cancel();
 }
 
@@ -276,8 +294,9 @@ export function hush() {
 export async function speak(text: string): Promise<boolean> {
   if (!text) return true;
   hush();
-  openSpeaker();
   const mine = speaking;
+  if (text === GREETING && (await playGreeting() || mine !== speaking)) return true;
+  openSpeaker();
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
   const made = butler.make(sentences);
   for (const [i, sentence] of sentences.entries()) {

@@ -57,3 +57,25 @@ test("한마디도 소리 나지 않았으면 알린다", async () => {
   await vi.advanceTimersByTimeAsync(4_000);
   expect(await dropped).toBe(false);
 });
+
+test("부르면 만들어 둔 소리로 대답하고, 그 소리가 막히면 기기 목소리로 말한다", async () => {
+  const played: string[] = [];
+  let blocked = false;
+  vi.stubGlobal("Audio", class {
+    src = ""; onended?: () => void;
+    pause() {}
+    play() { if (blocked) return Promise.reject(new Error("NotAllowedError")); played.push(this.src); setTimeout(() => this.onended?.(), 800); return Promise.resolve(); }
+  });
+  vi.resetModules();
+  const { speak, GREETING } = await load();
+  const spoken = speak(GREETING);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(await spoken).toBe(true);
+  expect(played).toEqual(["/greeting.m4a"]);
+  expect(read).toEqual([]);
+  blocked = true;
+  const fallback = speak(GREETING);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await fallback).toBe(true);
+  expect(read).toEqual([GREETING]);
+});

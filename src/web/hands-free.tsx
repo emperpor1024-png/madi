@@ -5,7 +5,7 @@ import { type Answering, api, ApiError } from "./api";
 import { butler } from "./butler";
 import { Markdown } from "./markdown";
 import { messageOf } from "./ui";
-import { canRecord, openEar, type Ear, hush, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
+import { canRecord, openEar, type Ear, hush, GREETING, myVoice, onIphone, pitch, prime, saveVoice, soundReady, speak, spoken, voices } from "./voice";
 
 const KEY = "madi-listening";
 const SAMPLE = "네, 말씀하십시오. 무엇을 도와드릴까요?";
@@ -86,7 +86,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     }
     const since = Date.now();
     const heard = await speak(text);
-    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length });
+    api.sound({ heard, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: text === GREETING, butler: butler.now().t });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -100,7 +100,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     setAsked("");
     setAnswer("");
     setTalking(true);
-    await say("말씀하십시오.");
+    await say(GREETING);
   };
   const leave = () => {
     round.current++;
@@ -190,7 +190,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       setAsked(text);
       setAnswer("");
       setTalking(true);
-      if (!answer) return void (await say("말씀하십시오."));
+      if (!answer) return void (await say(GREETING));
       setPhase("thinking");
       waiting.current = true;
       if (!(await now.current.onSay(text, answer)) && !gone.current && mine === round.current) {

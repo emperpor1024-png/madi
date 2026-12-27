@@ -46,14 +46,20 @@ function App() {
 render(<App />, document.getElementById("app")!);
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register("/sw.js");
-  // iPhone은 앱을 닫아도 뒤에 살려 두었다가 옛 화면을 그대로 보여 준다. 돌아왔을 때 새 판이 있으면 바꾼다.
-  document.addEventListener("visibilitychange", async () => {
+  // iPhone은 앱을 닫아도 뒤에 살려 두었다가 옛 화면을 그대로 보여 준다. 열거나 돌아왔을 때 새 판이 있으면 바꾼다.
+  const update = async () => {
     if (document.visibilityState !== "visible") return;
     const html = await fetch("/", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).catch(() => "");
     const mine = import.meta.url.split("/").pop()!;
+    const next = /\/assets\/(index-[^"]+\.js)/.exec(html)?.[1];
     const busy = document.querySelector(".talk") || [...document.querySelectorAll("textarea")].some((t) => t.value);
-    if (html.includes("/assets/index-") && !html.includes(mine) && !busy) location.reload();
-  });
+    // 저장된 옛 화면이 다시 나와도 끝없이 새로 열지 않게, 판마다 한 번만 한다.
+    if (!next || next === mine || busy || sessionStorage.getItem("madi-next") === next) return;
+    sessionStorage.setItem("madi-next", next);
+    location.reload();
+  };
+  document.addEventListener("visibilitychange", update);
+  void update();
   // 알림을 눌렀다. 이미 그 대화를 보고 있으면 새 글이 보이도록 다시 읽는다.
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
     const hash = String(data.open).split("#")[1] ?? "/";

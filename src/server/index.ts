@@ -213,6 +213,7 @@ app.use("/voice/*", async (c, next) => {
 
 const Sound = z.strictObject({
   heard: z.boolean(), ms: z.number().int(), letters: z.number().int(), ready: z.boolean(), voices: z.number().int(),
+  greeting: z.boolean().optional(), butler: z.enum(["off", "getting", "starting", "on"]).optional(),
   session: z.enum(["auto", "playback", "transient", "transient-solo", "ambient", "play-and-record", "none"]), app: z.boolean(), build: z.string().regex(/^[\w.-]{1,40}$/),
 });
 // 소리가 나지 않는 기기를 찾으려고, 말하려던 것이 실제로 읽혔는지만 기록에 남긴다.
