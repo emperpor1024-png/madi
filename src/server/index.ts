@@ -224,6 +224,15 @@ app.post("/sound", async (c) => {
   return c.json({ ok: true });
 });
 
+const ButlerReport = z.strictObject({ result: z.enum(["on", "slow", "failed", "crashed"]), ms: z.number().int().optional(), gpu: z.boolean().optional(), why: z.string().max(200).optional() });
+// 집사 목소리가 어느 기기에서 왜 켜지지 않는지 찾으려고 남긴다.
+app.post("/butler", async (c) => {
+  const report = ButlerReport.safeParse(await c.req.json().catch(() => null));
+  if (!report.success) throw new UserError("입력한 내용을 확인해 주세요.");
+  console.log("butler", JSON.stringify(report.data), /OS (\d+[_.]\d+)/.exec(c.req.header("user-agent") ?? "")?.[1] ?? "");
+  return c.json({ ok: true });
+});
+
 // 대답을 읽는 중에 불렀는지만 알려 준다. 제 목소리가 섞여 들리므로 들은 말로는 아무 일도 하지 않는다.
 app.post("/voice/break", async (c) => c.json({ called: calls(await transcribe(services(c).keys, c.req.raw, true)) }));
 

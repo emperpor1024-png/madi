@@ -1,6 +1,7 @@
 import wasm from "virtual:ort-wasm";
 import { tongueOf } from "../shared/butler";
 import { isKept, PARTS, type File, type Source } from "../shared/butler-files";
+import { api } from "./api";
 import type { FromWorker, ToWorker } from "./butler-worker";
 
 const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...PARTS };
@@ -25,8 +26,19 @@ let last = 0;
 const waiting = new Map<number, (sound: AudioBuffer | null) => void>();
 const watchers = new Set<(state: ButlerState) => void>();
 
+/** 받는 동안 화면이 꺼지면 iPhone이 받기를 멈춘다. */
+let awake: Promise<{ release(): Promise<void> } | undefined> | undefined;
+function keepAwake(on: boolean) {
+  if (on) awake ??= navigator.wakeLock?.request("screen").catch(() => undefined);
+  else {
+    void awake?.then((lock) => lock?.release());
+    awake = undefined;
+  }
+}
+
 function become(next: ButlerState) {
   state = next;
+  if (next.t === "on" || next.t === "off") keepAwake(false);
   watchers.forEach((watch) => watch(next));
 }
 
@@ -45,6 +57,7 @@ function hear(message: FromWorker) {
   else if (message.t === "ready") {
     localStorage.removeItem(STARTING);
     localStorage.setItem(HAD, "1");
+    api.butler({ result: message.ms <= TOO_SLOW_MS ? "on" : "slow", ms: message.ms, gpu: message.gpu });
     if (message.ms <= TOO_SLOW_MS) return become({ t: "on", ms: message.ms, gpu: message.gpu });
     localStorage.removeItem(KEY);
     shut(`이 기기에서는 한마디에 ${(message.ms / 1000).toFixed(1)}초가 걸려 켜지 않았습니다.`);
@@ -59,6 +72,7 @@ function hear(message: FromWorker) {
     waiting.delete(message.id);
   } else {
     console.error("butler", message.why);
+    api.butler({ result: "failed", why: message.why.slice(0, 200) });
     // 켜 둔 채로 두면 다음에 앱을 열 때 이동통신으로 말없이 다시 받기 시작한다.
     if (!localStorage.getItem(HAD)) localStorage.removeItem(KEY);
     shut(/Error: (html|size|hash) /.test(message.why) ? "받은 파일이 올바르지 않아 저장하지 않았습니다. 다른 와이파이에서 다시 눌러 주세요."
@@ -89,6 +103,7 @@ export const butler = {
     if (worker || localStorage.getItem(KEY) !== "on") return;
     if (localStorage.getItem(STARTING)) {
       localStorage.removeItem(KEY);
+      api.butler({ result: "crashed" });
       return shut("지난번에 켜다가 앱이 꺼졌습니다. 이 기기에는 버거울 수 있어 꺼 두었습니다.");
     }
     if (!localStorage.getItem(HAD)) return open();
@@ -104,6 +119,7 @@ export const butler = {
     localStorage.setItem(KEY, "on");
     localStorage.removeItem(STARTING);
     void navigator.storage?.persist?.();
+    keepAwake(true);
     butler.prime();
     void caches.delete("madi-butler-v1");
     open();
@@ -120,6 +136,11 @@ export const butler = {
     if (localStorage.getItem(KEY) !== "on") return;
     speaker ??= new AudioContext();
     void speaker.resume();
+  },
+  /** 마이크를 놓으면 iPhone이 소리 길을 잠깐 닫는다. 다시 열릴 때까지 잠깐 기다린다. */
+  async ready() {
+    if (state.t !== "on" || !speaker || speaker.state === "running") return;
+    await Promise.race([speaker.resume().catch(() => undefined), new Promise((done) => setTimeout(done, 500))]);
   },
   /** 문장마다 소리를 미리 만들기 시작한다. 쓸 수 없으면 빈 배열이다. */
   make(sentences: string[]): Promise<AudioBuffer | null>[] {

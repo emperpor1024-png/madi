@@ -621,6 +621,8 @@ test("소리 기록에는 정해 둔 값만 받는다", async () => {
   await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });
   expect((await h.call("POST", "/sound", report)).status).toBe(200);
   expect((await h.call("POST", "/sound", { ...report, text: "비밀" })).status).toBe(400);
+  expect((await h.call("POST", "/butler", { result: "on", ms: 1800, gpu: true })).status).toBe(200);
+  expect((await h.call("POST", "/butler", { result: "on", text: "비밀" })).status).toBe(400);
   h.cookies.clear();
   expect((await h.call("POST", "/sound", report)).status).toBe(401);
   await h.call("POST", "/login", { email: OWNER.email, password: OWNER.password });

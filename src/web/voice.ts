@@ -297,6 +297,8 @@ export async function speak(text: string): Promise<boolean> {
   const mine = speaking;
   if (text === GREETING && (await playGreeting() || mine !== speaking)) return true;
   openSpeaker();
+  await butler.ready();
+  if (mine !== speaking) return true;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf);
   const made = butler.make(sentences);
   for (const [i, sentence] of sentences.entries()) {
