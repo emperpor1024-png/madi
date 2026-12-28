@@ -56,6 +56,9 @@ const Stalk = ({ phase, at }: { phase: Phase; at: Ref<HTMLSpanElement> }) => (
   <span class={`stalk ${phase}`} ref={at} aria-hidden="true">{JOINTS.map((reach, i) => <i key={i} style={{ "--reach": reach, "--order": JOINTS.length - i }} />)}</span>
 );
 
+/** iPhone은 기기 목소리로 읽을 때 마이크를 놓아야 들린다. 그동안은 불러서 끊을 수 없다. */
+const mustRelease = () => onIphone && butler.now().t !== "on";
+
 /** 화면이 열려 있는 동안 "자비스"를 기다리고, 들은 일을 시키고, 답을 소리로 읽는다. */
 export function HandsFree({ working, last, chat, onSay }: {
   working: boolean; last?: Message; chat(): string | undefined; onSay(text: string, answer: Answering): Promise<boolean>;
@@ -131,7 +134,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       started: () => { if (timed) first ??= Date.now() - timed.from; },
       device: release,
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
-      sentence: (sentence) => { if (canBreak && !released && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
+      sentence: (sentence) => { if (canBreak && !released && !mustRelease() && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
     api.sound({ heard, again, wrote: timed?.wrote, said: timed?.said, saved: timed?.saved, first, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
@@ -264,6 +267,8 @@ export function HandsFree({ working, last, chat, onSay }: {
       if (!answer) return void (await say(GREETING));
       setPhase("thinking");
       waiting.current = true;
+      // iPhone은 마이크를 놓고 스피커로 바꾸는 데 0.45초가 걸린다. 답을 기다리는 동안 미리 해 둔다.
+      if (mustRelease()) void ear.current?.release();
       if (!(await now.current.onSay(text, early(answer, timed))) && !gone.current && waiting.current && mine === round.current) {
         waiting.current = false;
         await say("보내지 못했습니다. 다시 말씀해 주세요.");

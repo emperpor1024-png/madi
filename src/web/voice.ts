@@ -84,6 +84,7 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   let mutedSince = 0;
   let renewing = false;
   let released = false;
+  let releasedAt = 0;
   let open = false;
   let closed = false;
   let mode: "call" | "talk" | "breakIn" = "call";
@@ -191,12 +192,17 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     close,
     async release() {
       if (closed || renewing) return;
-      released = true;
-      open = false;
-      cut(false);
-      stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
-      useSession("playback");
-      await new Promise((done) => setTimeout(done, ROUTE_MS));
+      if (!released) {
+        released = true;
+        releasedAt = Date.now();
+        open = false;
+        cut(false);
+        stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+        useSession("playback");
+      }
+      // 생각하는 동안 미리 놓았으면 남은 만큼만 기다린다.
+      const rest = releasedAt + ROUTE_MS - Date.now();
+      if (rest > 0) await new Promise((done) => setTimeout(done, rest));
     },
     running: () => context.state === "running",
     muted: () => !!stream.getAudioTracks()[0]?.muted,
