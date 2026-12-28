@@ -1,6 +1,6 @@
 import * as ort from "onnxruntime-web/webgpu";
 import { idsOf, type Tongue } from "../shared/butler";
-import { fileOf, load as read, remove, soundOf, store, type File, type Source } from "../shared/butler-files";
+import { fileOf, load as read, remove, soundOf, store, trimmed, type File, type Source } from "../shared/butler-files";
 
 /** 말 하나를 다듬는 횟수. 주인이 고른 샘플은 10번이다. 줄이면 빨라지고 거칠어진다. */
 const STEPS = 8;
@@ -131,7 +131,7 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
     }
     if (stale()) return;
     const sound = (await run(vocoder, { latent })).data as Float32Array;
-    return { sound: soundOf(sound, samples), rate };
+    return { sound: trimmed(soundOf(sound, samples), rate), rate };
   };
 }
 

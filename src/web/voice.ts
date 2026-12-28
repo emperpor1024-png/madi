@@ -317,8 +317,11 @@ export const pitch = {
   save: (value: number) => localStorage.setItem(pitchKey(), String(value)),
 };
 
-/** 문장 사이에 더 쉬는 시간. 목소리와 기기에 따라 끝에 쉬는 시간이 여기에 더해진다. */
+/** 기기 목소리로 읽을 때 문장 사이에 더 쉬는 시간. 끝에 쉬는 시간이 여기에 더해진다. */
 const BREATH_MS = 150;
+/** 집사 목소리는 앞뒤의 빈 소리를 잘라 냈으므로 여기서 다 쉰다. 남긴 0.1초와 더해 문장 사이는 0.5초쯤이 된다. */
+const BUTLER_BREATH_MS = 400;
+const BUTLER_COMMA_MS = 150;
 let speaking = 0;
 
 const linesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim()).flatMap(piecesOf).flatMap((s, i) => (i ? [s] : openingOf(s)));
@@ -347,7 +350,7 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
   const made = butler.make(sentences);
   let device = false;
   for (const [i, sentence] of sentences.entries()) {
-    if (i) await new Promise((done) => setTimeout(done, BREATH_MS));
+    if (i) await new Promise((done) => setTimeout(done, !made.length ? BREATH_MS : /[,、;:]$/.test(sentences[i - 1]!) ? BUTLER_COMMA_MS : BUTLER_BREATH_MS));
     if (mine !== speaking) return true;
     on.sentence?.(sentence);
     if (await butler.play(made[i], () => mine === speaking, i ? undefined : on.started)) continue;

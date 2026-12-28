@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
-import { load, PARTS, PIECE, soundOf, store } from "../src/shared/butler-files";
+import { load, PARTS, PIECE, soundOf, store, trimmed } from "../src/shared/butler-files";
 
 const body = new Uint8Array(PIECE * 3 + 1000).map((_, i) => i * 7);
 const good = { url: "https://huggingface.co/a/b.onnx", bytes: body.length, sha256: createHash("sha256").update(body).digest("hex") };
@@ -124,4 +124,16 @@ test("비었거나 짧거나 숫자가 아닌 소리는 쓰지 않는다", () =>
   for (const [made, samples] of [[[], 1], [[1], 0], [[1], NaN], [[1], 2], [[1, NaN], 2], [[Infinity, 1], 2]] as const) {
     expect(() => soundOf(new Float32Array(made), samples)).toThrow();
   }
+});
+
+test("말 앞뒤의 빈 소리는 0.05초만 남기고, 말 가운데의 쉼은 그대로 둔다", () => {
+  const rate = 1_000;
+  const quiet = (n: number) => Array<number>(n).fill(0.001);
+  const word = [0.02, -0.3, 0.2, -0.02];
+  const middle = [...word, ...quiet(300), ...word];
+  const sound = trimmed(Float32Array.from([...quiet(550), ...middle, ...quiet(700)]), rate);
+  expect(sound).toEqual(Float32Array.from([...quiet(50), ...middle, ...quiet(50)]));
+  // 자를 것이 없거나 모자라면 그대로다.
+  expect(trimmed(Float32Array.from(middle), rate)).toEqual(Float32Array.from(middle));
+  expect(trimmed(Float32Array.from(quiet(10)), rate)).toEqual(Float32Array.from(quiet(10)));
 });

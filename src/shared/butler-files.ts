@@ -152,3 +152,17 @@ export function soundOf(made: Float32Array, samples: number): Float32Array<Array
   if (!sound.every(Number.isFinite)) throw new Error("bad sound");
   return sound;
 }
+
+/** 이보다 작으면 소리가 없는 것으로 본다. 모델이 앞뒤에 붙이는 조용한 곳은 0.002를 넘지 않는다. */
+const SILENT = 0.005;
+/** 여린 첫소리와 끝소리가 잘리지 않게 앞뒤로 남기는 시간(초) */
+const EDGE = 0.05;
+
+/** 모델은 말 앞에 0.5초쯤, 뒤에 0.3~0.7초쯤 빈 소리를 붙인다. 바로 말하고, 쉬는 시간은 읽는 쪽이 정하게 잘라 낸다. */
+export function trimmed(sound: Float32Array<ArrayBuffer>, rate: number): Float32Array<ArrayBuffer> {
+  const heard = (x: number) => Math.abs(x) > SILENT;
+  const from = sound.findIndex(heard);
+  if (from < 0) return sound;
+  const edge = Math.round(EDGE * rate);
+  return sound.slice(Math.max(0, from - edge), sound.findLastIndex(heard) + 1 + edge);
+}
