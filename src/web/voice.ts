@@ -18,6 +18,8 @@ function useSession(type: "playback" | "play-and-record") {
 
 /** 마이크를 놓은 뒤 iPhone이 소리 길을 스피커로 되돌리는 데 걸리는 시간 */
 const ROUTE_MS = 450;
+/** 말하려는데 마이크를 다시 여는 중이면 이만큼까지 기다린다. */
+const RENEW_MS = 1_500;
 
 const recordType = () => ["audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t));
 
@@ -85,6 +87,9 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
   let renewing = false;
   let released = false;
   let releasedAt = 0;
+  let renewal: Promise<void> | undefined;
+  /** 여는 도중에 필요 없어진 마이크 */
+  let unwanted = false;
   let open = false;
   let closed = false;
   let mode: "call" | "talk" | "breakIn" = "call";
@@ -152,7 +157,8 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     void context.close();
   };
   const watch = () => stream.getTracks().forEach((t) => { t.onended = () => { close(); on.onEnd(); }; });
-  const renew = async () => {
+  const renew = () => (renewal = reopen());
+  const reopen = async () => {
     renewing = true;
     cut(false);
     stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
@@ -160,6 +166,12 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
       useSession("play-and-record");
       stream = await microphone();
       if (closed) return stream.getTracks().forEach((t) => t.stop());
+      if (unwanted) {
+        stream.getTracks().forEach((t) => t.stop());
+        useSession("playback");
+        released = true;
+        return;
+      }
       released = false;
       void context.resume();
       listen(stream);
@@ -172,6 +184,9 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     } finally {
       renewing = false;
       mutedSince = 0;
+      // 그사이 다시 듣기로 했으면 새로 연다.
+      if (unwanted && open && !closed) void renew();
+      unwanted = false;
     }
   };
   watch();
@@ -191,7 +206,14 @@ export async function openEar(on: { onLevel(level: number): void; onSpeech(): vo
     },
     close,
     async release() {
-      if (closed || renewing) return;
+      // 마이크를 다시 여는 도중이면 다 열린 뒤에 놓는다. 그냥 돌아가면 마이크가 켜진 채로 말해 들리지 않는다.
+      if (renewing) {
+        open = false;
+        await Promise.race([renewal, new Promise((done) => setTimeout(done, RENEW_MS))]);
+        // 아직도 안 열렸으면 기다리지 않고 말한다. 뒤늦게 열린 마이크는 renew가 놓는다.
+        if (renewing) { unwanted = true; useSession("playback"); return; }
+      }
+      if (closed) return;
       if (!released) {
         released = true;
         releasedAt = Date.now();
