@@ -16,6 +16,9 @@ const REST_MS = 5_000;
 /** 한도는 1분 단위로 풀리기도 해서 조금 더 쉰다. */
 const LIMITED_MS = 20_000;
 const REOPEN_MS = 2_000;
+/** 이어 듣다가 끊겼을 때 다시 여는 데 두는 틈. 이만큼 안에 또 끊기면 REOPEN_MS로 쉰다. */
+const RESUME_MS = 200;
+const RESUME_AGAIN_MS = 10_000;
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
 const FOLLOW_MS = 8_000;
 /** 말하는 도중에 듣기를 그만두지 않는다. 넘기지 못한 소리가 나도 이 뒤에는 다시 불러야 한다. */
@@ -99,9 +102,15 @@ export function HandsFree({ working, last, chat, onSay }: {
 
   /** 읽는 도중에 그만 읽기나 닫기를 눌렀는지 */
   const quit = useRef(false);
+  /** 부른 뒤 이어 듣기가 왜 끝났는지. 다음에 들은 말과 함께 기록에 남긴다. */
+  const after = useRef<"tap" | "time" | "ended" | undefined>(undefined);
+  /** 이어 듣다가 마이크가 끊겨, 다시 열면 이어 들어야 한다. */
+  const resume = useRef(false);
+  const resumedAt = useRef(0);
 
   const wait = (awake: boolean) => {
     if (gone.current) return;
+    if (awake) after.current = undefined;
     awakeUntil.current = awake ? Date.now() + FOLLOW_MS : 0;
     setPhase(awake ? "awake" : "standby");
     setTalking(awake);
@@ -159,6 +168,7 @@ export function HandsFree({ working, last, chat, onSay }: {
   };
   const leave = () => {
     quit.current = true;
+    after.current = "tap";
     round.current++;
     breakable.current = false;
     waiting.current = false;
@@ -191,13 +201,25 @@ export function HandsFree({ working, last, chat, onSay }: {
           onSpeech: () => { warmUp(); if (awakeUntil.current) awakeUntil.current = Date.now() + SPEAKING_MS; },
           onHeard: (audio) => void (breakable.current ? breakIn(audio) : hear(audio)),
           // 전화가 오거나 이어폰을 뺀 것이다. 스스로 다시 연다.
-          onEnd: () => { if (!dead) { stop("마이크가 끊겨 다시 여는 중입니다."); setTimeout(() => { if (!dead) setTries((n) => n + 1); }, REOPEN_MS); } },
+          onEnd: () => {
+            if (dead) return;
+            // 이어 듣던 중이면 말하는 화면을 그대로 두고 바로 연다. 거듭 끊기면 쉬었다가 연다.
+            resume.current = awakeUntil.current > 0 && Date.now() - resumedAt.current > RESUME_AGAIN_MS;
+            after.current = "ended";
+            if (resume.current) {
+              resumedAt.current = Date.now();
+              awakeUntil.current = 0;
+              ear.current = null;
+            } else stop("마이크가 끊겨 다시 여는 중입니다.");
+            setTimeout(() => { if (!dead) setTries((n) => n + 1); }, resume.current ? RESUME_MS : REOPEN_MS);
+          },
         });
         if (dead) return opened.close();
         ear.current = opened;
         // 마이크가 켜져 있으면 누르지 않아도 소리를 낼 수 있는 브라우저가 있다.
         butler.prime();
-        wait(false);
+        wait(resume.current);
+        resume.current = false;
         lock = await (navigator as { wakeLock?: { request(type: "screen"): Promise<typeof lock> } }).wakeLock?.request("screen").catch(() => undefined);
         if (dead) void lock?.release();
       } catch (e) {
@@ -214,7 +236,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       else setPhase((p) => (p === "blocked" ? "standby" : p));
       setReady(soundReady());
       setMuted(mic.muted());
-      if (awakeUntil.current && Date.now() > awakeUntil.current) wait(false);
+      if (awakeUntil.current && Date.now() > awakeUntil.current) { after.current = "time"; wait(false); }
     }, 500);
     // iPhone은 화면을 한 번 눌러야 소리를 내고 소리 크기를 재게 해 준다. 손가락을 댈 때가 아니라 뗄 때만 누른 것으로 친다.
     const touch = () => { ear.current?.resume(); prime(); };
@@ -256,7 +278,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     try {
       // 이미 부른 뒤의 말은 시킨 일이므로 화면을 떠나도 끝까지 보낸다.
       const cancel = awake ? null : (sending.current = new AbortController());
-      const { text, called, answer } = await api.hear(audio, awake, now.current.chat(), cancel?.signal);
+      const { text, called, answer } = await api.hear(audio, awake, now.current.chat(), cancel?.signal, after.current);
       // 답을 받기 시작했으면 끊지 않는다.
       if (sending.current === cancel) sending.current = null;
       timed.wrote = Date.now() - timed.from;
