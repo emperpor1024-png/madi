@@ -97,6 +97,9 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 올리면 마이크를 다시 연다. */
   const [tries, setTries] = useState(0);
 
+  /** 읽는 도중에 그만 읽기나 닫기를 눌렀는지 */
+  const quit = useRef(false);
+
   const wait = (awake: boolean) => {
     if (gone.current) return;
     awakeUntil.current = awake ? Date.now() + FOLLOW_MS : 0;
@@ -125,6 +128,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     if (isReadyMade(text)) await release();
     if (my !== turn.current || mine !== round.current) return;
     const since = Date.now();
+    quit.current = false;
     let again = false;
     const timed = clock.current;
     clock.current = null;
@@ -136,7 +140,7 @@ export function HandsFree({ working, last, chat, onSay }: {
       // 제 이름이 나오는 문장에서는 그 소리에 스스로 멈추게 되므로, 그 문장만 듣지 않는다.
       sentence: (sentence) => { if (canBreak && !released && !mustRelease() && my === turn.current) listen(!/자비스|jarvis/i.test(sentence)); },
     });
-    api.sound({ heard, again, wrote: timed?.wrote, said: timed?.said, saved: timed?.saved, first, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
+    api.sound({ heard, again, wrote: timed?.wrote, said: timed?.said, saved: timed?.saved, first, ms: Date.now() - since, letters: text.length, ready: soundReady(), voices: voices().length, greeting: isReadyMade(text), quit: gone.current ? "left" : quit.current ? "tap" : undefined, butler: butler.now().t, mic: released || !ear.current ? "off" : ear.current.muted() ? "muted" : "live" });
     if (my !== turn.current) return;
     if (!heard) setUnheard(() => () => void say(text, more, canBreak));
     breakable.current = false;
@@ -154,6 +158,7 @@ export function HandsFree({ working, last, chat, onSay }: {
     await say(INTERRUPTED);
   };
   const leave = () => {
+    quit.current = true;
     round.current++;
     breakable.current = false;
     waiting.current = false;
@@ -316,7 +321,7 @@ export function HandsFree({ working, last, chat, onSay }: {
         <p role="status">{phase === "speaking" && (!canCall || muted) ? "대답하는 중" : WORDS[phase]}</p>
         <div class="row">
           {unheard && phase !== "speaking" && <button class="plain" onClick={() => { prime(); unheard(); }}>소리로 듣기</button>}
-          {phase === "speaking" && <button class="plain" onClick={hush}>그만 읽기</button>}
+          {phase === "speaking" && <button class="plain" onClick={() => { quit.current = true; hush(); }}>그만 읽기</button>}
           <button class="plain" onClick={leave}>닫기</button>
         </div>
       </div>

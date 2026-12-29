@@ -44,11 +44,13 @@ export function consentUrl(env: Env, input: { redirectUri: string; state: string
 }
 
 async function token(env: Env, fields: Record<string, string>): Promise<TokenResponse> {
-  const response = await fetch(TOKEN_URL, {
+  const ask = (ms: number) => fetch(TOKEN_URL, {
     method: "POST",
     body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID!, client_secret: env.GOOGLE_CLIENT_SECRET!, ...fields }),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(ms),
   }).catch(() => null);
+  // 보통 1초 안에 답한다. 가끔 답이 없을 때는 10초를 다 기다리지 않고 다시 묻는다. 처음 연결할 때의 코드는 한 번만 쓸 수 있어 다시 보내지 않는다.
+  const response = fields.grant_type === "refresh_token" ? await ask(3_000) ?? await ask(7_000) : await ask(10_000);
   if (response?.ok) return response.json();
   const error = response ? ((await response.json().catch(() => ({}))) as TokenResponse).error : "network";
   console.error("google token", response?.status, error);

@@ -364,8 +364,9 @@ export async function speak(text: string, on: { sentence?(sentence: string): voi
       openSpeaker();
     }
     // 화면을 눌러 소리를 풀었는데도 iPhone이 첫마디를 말없이 버릴 때가 있다. 한 번 더 해 본다.
+    // 아직 누르지 않아 막힌 것이면 오래 기다려도 나오지 않으므로 바로 '소리로 듣기'를 보여 준다.
     const mayRetry = !i && primed;
-    if (await say(sentence, mayRetry ? 2_000 : 3_000, i ? undefined : on.started)) { primed = true; continue; }
+    if (await say(sentence, mayRetry ? 2_000 : onIphone && !primed ? 1_000 : 3_000, i ? undefined : on.started)) { primed = true; continue; }
     if (mayRetry && mine === speaking) {
       on.again?.();
       openSpeaker();

@@ -215,8 +215,9 @@ app.use("/voice/*", async (c, next) => {
 
 const Sound = z.strictObject({
   heard: z.boolean(), ms: z.number().int(), letters: z.number().int(), ready: z.boolean(), voices: z.number().int(),
-  greeting: z.boolean().optional(), again: z.boolean().optional(), butler: z.enum(["off", "getting", "starting", "on"]).optional(),
+  greeting: z.boolean().optional(), again: z.boolean().optional(), quit: z.enum(["tap", "left"]).optional(), butler: z.enum(["off", "getting", "starting", "on"]).optional(),
   mic: z.enum(["live", "muted", "off"]).optional(),
+  // quit은 다 읽기 전에 그만 읽기나 닫기를 눌렀는지(tap), 화면을 떠났는지(left)
   /** 말이 끝났다고 본 때부터 글로 바뀔 때, 답이 올 때, 저장된 답이 올 때, 첫소리가 날 때까지 */
   wrote: z.number().int().optional(), said: z.number().int().optional(), saved: z.number().int().optional(), first: z.number().int().optional(),
   session: z.enum(["auto", "playback", "transient", "transient-solo", "ambient", "play-and-record", "none"]), app: z.boolean(), build: z.string().regex(/^[\w.-]{1,40}$/),
