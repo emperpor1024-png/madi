@@ -37,7 +37,9 @@ export class Gate {
     } catch {
       return { kind: "error", message: "인자가 올바른 JSON이 아닙니다." };
     }
-    const args = tool.input.safeParse(json);
+    let args = tool.input.safeParse(json);
+    // 쓰지 않는 칸을 null로 채워 보내는 모델이 있다. 그것만 빼면 맞는지 본다.
+    if (!args.success && json && typeof json === "object") args = tool.input.safeParse(Object.fromEntries(Object.entries(json).filter(([, value]) => value !== null)));
     if (!args.success) return { kind: "error", message: `인자가 맞지 않습니다: ${args.error.message}` };
 
     try {

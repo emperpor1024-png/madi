@@ -17,22 +17,23 @@ export const LABELS: Record<Job["kind"], string> = {
 /** 모델이 고르는 이름. 하는 일이 이름에 드러나야 헷갈리지 않는다. */
 const KINDS = { say_text: "remind", research_and_report: "brief", watch_web: "watch", new_mail: "mail", github_changes: "github" } as const;
 
+/** 쓰지 않는 칸을 비우지 않고 null로 채우는 모델이 있다. 막으면 Groq이 도구 호출을 통째로 거절해 다른 AI로 넘어가 늦어진다. */
 const input = z.object({
   what: z.enum(["say_text", "research_and_report", "watch_web", "new_mail", "github_changes"])
     .describe("say_text 정한 문장을 그대로 알림. research_and_report 그때 일정, 메일, 날씨, 뉴스 등을 찾아 정리해서 알림. watch_web 가격이나 웹 소식이 바뀌면 알림. new_mail 새 메일이 오면 알림. github_changes 저장소의 이슈와 PR에 변동이 있으면 알림"),
   title: z.string().trim().min(1).max(60).describe("짧은 이름"),
-  text: z.string().trim().min(1).max(1000).optional().describe("say_text에서 알릴 문장"),
-  task: z.string().trim().min(1).max(2000).optional().describe("research_and_report와 watch_web에서 그때 할 일을 자세히"),
-  mail_from: z.string().trim().max(200).optional().describe("new_mail에서 보낸 사람을 정했을 때만. 이름이나 주소"),
-  mail_words: z.string().trim().max(200).optional().describe("new_mail에서 메일에 들어 있어야 할 말을 정했을 때만"),
-  repo: z.string().trim().max(200).optional().describe("github_changes의 저장소 이름"),
+  text: z.string().trim().min(1).max(1000).nullish().describe("say_text에서 알릴 문장"),
+  task: z.string().trim().min(1).max(2000).nullish().describe("research_and_report와 watch_web에서 그때 할 일을 자세히"),
+  mail_from: z.string().trim().max(200).nullish().describe("new_mail에서 보낸 사람을 정했을 때만. 이름이나 주소"),
+  mail_words: z.string().trim().max(200).nullish().describe("new_mail에서 메일에 들어 있어야 할 말을 정했을 때만"),
+  repo: z.string().trim().max(200).nullish().describe("github_changes의 저장소 이름"),
   repeat: z.enum(["once", "daily", "weekly", "interval"])
     .describe("once 한 번만('5분 뒤에', '내일 3시에'), daily 매일, weekly 정한 요일마다, interval 일정한 간격으로 확인. 되풀이하라는 말이 없으면 say_text와 research_and_report는 once, 나머지는 interval"),
-  after_minutes: z.number().int().min(1).max(1440).optional().describe("once에서 '몇 분 뒤', '몇 시간 뒤'라고 했을 때. 이때 at_time은 넣지 않는다"),
-  at_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().describe("서울 시각 HH:MM"),
-  run_date: z.iso.date().optional().describe("once의 날짜 YYYY-MM-DD. 비우면 그 시각이 처음 오는 날"),
-  weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]).describe("weekly에서만. 0 일요일 ~ 6 토요일"),
-  every_minutes: z.number().int().min(10).max(10080).optional().describe("interval에서만. watch_web은 180부터, 나머지는 10부터. 사용자가 간격을 말하지 않았으면 비운다"),
+  after_minutes: z.number().int().min(1).max(1440).nullish().describe("once에서 '몇 분 뒤', '몇 시간 뒤'라고 했을 때. 이때 at_time은 넣지 않는다"),
+  at_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullish().describe("서울 시각 HH:MM"),
+  run_date: z.iso.date().nullish().describe("once의 날짜 YYYY-MM-DD. 비우면 그 시각이 처음 오는 날"),
+  weekdays: z.array(z.number().int().min(0).max(6)).max(7).nullish().describe("weekly에서만. 0 일요일 ~ 6 토요일"),
+  every_minutes: z.number().int().min(10).max(10080).nullish().describe("interval에서만. watch_web은 180부터, 나머지는 10부터. 사용자가 간격을 말하지 않았으면 비운다"),
 });
 
 const POLLING = { mail: 15, github: 15, watch: 720 };
@@ -42,7 +43,7 @@ export const mailText = (query: string) => query.replace(/^in:inbox\s*/, "").rep
 
 /** 종류에 맞는 칸을 읽는다. 잘못 고른 듯하면 어느 것을 골라야 하는지 알려 다시 고르게 한다. */
 function detailOf(args: z.output<typeof input>): string {
-  const need = (value: string | undefined, name: string) => {
+  const need = (value: string | null | undefined, name: string) => {
     if (!value) throw new UserError(`${args.what}에는 ${name}이 필요합니다.`);
     return value;
   };
@@ -67,13 +68,22 @@ function detailOf(args: z.output<typeof input>): string {
   }
 }
 
-function build({ title, ...when }: z.output<typeof input>) {
+/** 모델이 읽고 바로 고칠 수 있게 어느 칸을 어떻게 적을지까지 알려 준다. */
+const TIMED = "몇 시에 할지 정해야 합니다. say_text와 research_and_report에는 interval을 쓸 수 없다. 시각을 들었으면 repeat는 once, daily, weekly 가운데 고르고 at_time에 HH:MM을, weekly면 weekdays도 적는다. 못 들었으면 몇 시인지 묻는다.";
+
+function build({ title, ...given }: z.output<typeof input>) {
+  const when = { ...given, weekdays: given.weekdays ?? [] };
+  // "매주 수요일 7시"를 간격으로 적는 모델이 있다. 뜻이 분명하면 되묻지 않고 맞춘다.
+  if (when.repeat === "interval" && when.at_time && ["say_text", "research_and_report"].includes(when.what)) {
+    if (when.weekdays.length) when.repeat = "weekly";
+    else if (when.every_minutes === 1440) when.repeat = "daily";
+  }
   const kind = KINDS[when.what];
   const detail = detailOf({ title, ...when });
   const base = { kind, title, detail, every_minutes: null, at_time: when.at_time ?? null, weekdays: [] as number[], run_date: null as string | null };
   const now = Date.now();
   if (when.repeat === "interval") {
-    if (kind === "remind" || kind === "brief") throw new UserError("몇 시에 할지 정해야 합니다.");
+    if (kind === "remind" || kind === "brief") throw new UserError(TIMED);
     const every_minutes = when.every_minutes ?? POLLING[kind];
     if (kind === "watch" && every_minutes < MIN_WATCH_MINUTES) throw new UserError("AI로 확인하는 일은 3시간보다 자주 할 수 없습니다. 새 메일이나 GitHub 변동은 10분마다 볼 수 있습니다.");
     // 간격으로 도는 일은 만들자마자 한 번 돌아 기준을 잡는다.
@@ -84,7 +94,7 @@ function build({ title, ...when }: z.output<typeof input>) {
     const seoul = new Date(at.getTime() + SEOUL_MS).toISOString();
     return { ...base, at_time: seoul.slice(11, 16), run_date: seoul.slice(0, 10), next_run_at: at.toISOString() };
   }
-  if (!when.at_time) throw new UserError("몇 시에 할지 정해야 합니다.");
+  if (!when.at_time) throw new UserError(TIMED);
   if (when.repeat === "weekly" && !when.weekdays.length) throw new UserError("무슨 요일에 할지 정해야 합니다.");
   const job = { ...base, weekdays: when.repeat === "weekly" ? when.weekdays : [], run_date: when.repeat === "once" ? when.run_date ?? null : null };
   const next = nextRun(job, now);

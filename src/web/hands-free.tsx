@@ -19,6 +19,8 @@ const REOPEN_MS = 2_000;
 /** 이어 듣다가 끊겼을 때 다시 여는 데 두는 틈. 이만큼 안에 또 끊기면 REOPEN_MS로 쉰다. */
 const RESUME_MS = 200;
 const RESUME_AGAIN_MS = 10_000;
+/** 부르지 않았는데 나온 뒤로 더 까다롭게 듣는 시간 */
+const DOUBT_MS = 60_000;
 /** 대답한 뒤 이만큼은 다시 부르지 않아도 이어서 말할 수 있다. */
 const FOLLOW_MS = 8_000;
 /** 말하는 도중에 듣기를 그만두지 않는다. 넘기지 못한 소리가 나도 이 뒤에는 다시 불러야 한다. */
@@ -107,10 +109,12 @@ export function HandsFree({ working, last, chat, onSay }: {
   /** 이어 듣다가 마이크가 끊겨, 다시 열면 이어 들어야 한다. */
   const resume = useRef(false);
   const resumedAt = useRef(0);
+  /** "말씀하십시오."라고 하는 중인지 */
+  const greeting = useRef(false);
+  const doubtUntil = useRef(0);
 
   const wait = (awake: boolean) => {
     if (gone.current) return;
-    if (awake) after.current = undefined;
     awakeUntil.current = awake ? Date.now() + FOLLOW_MS : 0;
     setPhase(awake ? "awake" : "standby");
     setTalking(awake);
@@ -168,6 +172,8 @@ export function HandsFree({ working, last, chat, onSay }: {
   };
   const leave = () => {
     quit.current = true;
+    // 부르자마자 닫았으면 부르지 않았는데 나온 것이다. 한동안 더 까다롭게 듣는다.
+    if (greeting.current) doubtUntil.current = Date.now() + DOUBT_MS;
     after.current = "tap";
     round.current++;
     breakable.current = false;
@@ -275,10 +281,12 @@ export function HandsFree({ working, last, chat, onSay }: {
     awakeUntil.current = 0;
     ear.current?.open(false);
     if (awake) setPhase("writing");
+    const why = after.current;
+    after.current = undefined;
     try {
       // 이미 부른 뒤의 말은 시킨 일이므로 화면을 떠나도 끝까지 보낸다.
       const cancel = awake ? null : (sending.current = new AbortController());
-      const { text, called, answer } = await api.hear(audio, awake, now.current.chat(), cancel?.signal, after.current);
+      const { text, called, answer } = await api.hear(audio, awake, now.current.chat(), cancel?.signal, { after: why, doubt: !awake && Date.now() < doubtUntil.current });
       // 답을 받기 시작했으면 끊지 않는다.
       if (sending.current === cancel) sending.current = null;
       timed.wrote = Date.now() - timed.from;
@@ -291,7 +299,12 @@ export function HandsFree({ working, last, chat, onSay }: {
       setAnswer("");
       setTalking(true);
       clock.current = timed;
-      if (!answer) return void (await say(GREETING));
+      if (!answer) {
+        greeting.current = true;
+        await say(GREETING);
+        greeting.current = false;
+        return;
+      }
       setPhase("thinking");
       waiting.current = true;
       // iPhone은 마이크를 놓고 스피커로 바꾸는 데 0.45초가 걸린다. 답을 기다리는 동안 미리 해 둔다.

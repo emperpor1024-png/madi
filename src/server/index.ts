@@ -267,12 +267,13 @@ app.post("/voice/break", async (c) => c.json({ called: calls(await transcribe(se
 // 화면을 열어 두고 듣는 동안. 부르지 않은 말은 글로 돌려주지도, 남기지도 않는다.
 // 시킨 말이면 화면에 돌려보냈다가 다시 받지 않고 바로 답하기 시작한다.
 app.post("/voice/:mode{call|awake}", async (c) => {
-  const input = z.object({ chatId: z.uuid().optional(), requestId: z.uuid().optional() }).safeParse(c.req.query());
+  const input = z.object({ chatId: z.uuid().optional(), requestId: z.uuid().optional(), doubt: z.literal("1").optional() }).safeParse(c.req.query());
   if (!input.success) throw new UserError("입력한 내용을 확인해 주세요.");
   const awake = c.req.param("mode") === "awake";
-  const heard = answerCall(await transcribe(services(c).keys, c.req.raw, { ai: c.env.AI, calling: !awake }), awake);
+  const heard = answerCall(await transcribe(services(c).keys, c.req.raw, { ai: c.env.AI, calling: !awake, doubt: !awake && !!input.data.doubt }), awake);
   if (!heard.text || isDone(heard.text)) return c.json(heard);
-  return converse(c, { ...input.data, text: heard.text, spoken: true }, { t: "heard", ...heard });
+  const { chatId, requestId } = input.data;
+  return converse(c, { chatId, requestId, text: heard.text, spoken: true }, { t: "heard", ...heard });
 });
 
 app.post("/approvals/:id/approve", async (c) => {

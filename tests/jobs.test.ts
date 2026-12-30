@@ -396,6 +396,15 @@ test("몇 분 뒤나 날짜 없는 한 번은 매일 되풀이되지 않는다",
   expect((await add({ what: "say_text", title: "a", text: "a", at_time: "08:00" })).error).toContain("repeat");
 });
 
+test("쓰지 않는 칸을 null로 채우거나 요일과 시각을 간격으로 적어도 한 번에 만든다", async () => {
+  const empty = { task: null, mail_from: null, mail_words: null, repo: null, after_minutes: null, run_date: null, every_minutes: null };
+  expect((await add({ ...empty, weekdays: null, repeat: "daily", what: "say_text", title: "a", text: "a", at_time: "08:00" })).when).toBe("매일 오전 8시");
+  expect((await add({ ...empty, weekdays: [3], repeat: "interval", what: "say_text", title: "a", text: "a", at_time: "19:00" })).when).toBe("매주 수요일 오후 7시");
+  expect((await add({ repeat: "interval", every_minutes: 1440, what: "say_text", title: "a", text: "a", at_time: "19:00" })).when).toBe("매일 오후 7시");
+  // 뜻이 분명하지 않으면 어떻게 적을지 알려 준다.
+  expect((await add({ repeat: "interval", every_minutes: 10080, what: "say_text", title: "a", text: "a", at_time: "19:00" })).error).toContain("weekly");
+});
+
 test("없는 번호로 띄웠다고 해도 다음 알림을 건너뛰지 않는다", async () => {
   await h.call("POST", "/push", { endpoint: DEVICE });
   while ((await take(DEVICE)).length);

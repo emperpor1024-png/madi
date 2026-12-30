@@ -675,6 +675,29 @@ test("부르는지 듣는 데는 Cloudflare를, 시키는 말에는 Groq을 먼�
   delete h.env.AI;
 });
 
+test("부르지 않았는데 나온 뒤에는 두 곳이 모두 이름을 들었을 때만 부른 것으로 본다", async () => {
+  const hear = async () => JSON.parse((await h.call("POST", "/voice/call?doubt=1", new Blob([new Uint8Array([1, 2, 3])]), { "content-type": "audio/mp4" })).text);
+  let first = "자비스";
+  h.env.AI = { run: async () => ({ text: first }) };
+  h.state.heard = null;
+  h.state.speech = "자, 비스듬히 놓고";
+  expect(await hear()).toEqual({ text: "", called: false });
+  // 이름을 미리 알려 주면 그쪽으로 기울어 적는다.
+  expect(h.state.heard!.get("prompt")).toBeNull();
+  h.state.speech = "자비스";
+  expect(await hear()).toEqual({ text: "", called: true });
+  // 확인할 쪽이 막혔으면 부른 것을 놓치지 않는다.
+  h.state.voiceStatus = 429;
+  expect((await hear()).called).toBe(true);
+  h.state.voiceStatus = 200;
+  // 이름이 없으면 Groq을 쓰지 않는다.
+  first = "텔레비전 소리";
+  h.state.heard = null;
+  expect((await hear()).called).toBe(false);
+  expect(h.state.heard).toBeNull();
+  delete h.env.AI;
+});
+
 test("받아쓰기가 늦으면 다른 쪽에도 맡겨 먼저 온 것을 쓴다", async () => {
   const hear = (mode: string) => h.call("POST", `/voice/${mode}`, new Blob([new Uint8Array([1, 2, 3])]), { "content-type": "audio/mp4" });
   // 앞의 시험에서 쓴 1분 몫이 풀린 뒤로 옮긴다.

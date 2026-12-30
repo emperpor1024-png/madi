@@ -121,8 +121,8 @@ export const api = {
   calls: async (audio: Blob, signal: AbortSignal): Promise<boolean> => (await (await request("POST", "/voice/break", audio, signal)).json()).called,
 
   /** 들은 말. 시킨 말이면 서버가 이미 답하기 시작했으므로 answer로 나머지를 받는다. */
-  async hear(audio: Blob, awake: boolean, chatId?: string, signal?: AbortSignal, after?: string): Promise<{ text: string; called: boolean; answer?: Answering }> {
-    const query = new URLSearchParams({ requestId: crypto.randomUUID(), ...(chatId ? { chatId } : {}), ...(after ? { after } : {}) });
+  async hear(audio: Blob, awake: boolean, chatId?: string, signal?: AbortSignal, { after, doubt }: { after?: string; doubt?: boolean } = {}): Promise<{ text: string; called: boolean; answer?: Answering }> {
+    const query = new URLSearchParams({ requestId: crypto.randomUUID(), ...(chatId ? { chatId } : {}), ...(after ? { after } : {}), ...(doubt ? { doubt: "1" } : {}) });
     const response = await request("POST", `/voice/${awake ? "awake" : "call"}?${query}`, audio, signal);
     if (response.headers.get("content-type")?.startsWith("application/json")) return response.json();
     const stream = events(response);

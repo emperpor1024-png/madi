@@ -74,6 +74,8 @@ interface Ways {
   strict?: boolean;
   /** 불렀는지 가리려고 늘 듣는 것 */
   calling?: boolean;
+  /** 방금 부르지 않았는데 나왔다. 불렀다고 들리면 다른 쪽에도 물어 둘 다 그렇게 들었을 때만 부른 것으로 본다. */
+  doubt?: boolean;
 }
 
 /**
@@ -81,7 +83,7 @@ interface Ways {
  * Groq 무료는 하루 100번뿐이라, 말소리가 날 때마다 부르는지 가리는 데는 Cloudflare를 쓰고 Groq은 시키는 말에 아껴 둔다.
  * 한쪽이 안 되면 다른 쪽으로 해 본다. 마디 서버가 Cloudflare에서 돌아 녹음은 어차피 거기를 지난다. OpenAI는 Groq 키가 없을 때만 쓴다.
  */
-export async function transcribe(keys: KeyStore, request: Request, { ai, strict = false, calling = false }: Ways): Promise<string> {
+export async function transcribe(keys: KeyStore, request: Request, { ai, strict = false, calling = false, doubt = false }: Ways): Promise<string> {
   const type = request.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   const ending = TYPES[type];
   if (!ending) throw new UserError("이 브라우저의 녹음은 글로 바꿀 수 없습니다.");
@@ -90,6 +92,19 @@ export async function transcribe(keys: KeyStore, request: Request, { ai, strict 
   if (!audio.byteLength || audio.byteLength > MAX_BYTES) throw new UserError(audio.byteLength ? "녹음이 너무 깁니다. 짧게 나눠 말해 주세요." : "녹음된 것이 없습니다.");
   if (calling && audio.byteLength > MAX_CALL_BYTES) return "";
 
+  if (doubt && ai) {
+    const file = new File([audio], `voice.${ending}`, { type });
+    const [first] = await firstHeard([() => byCloudflare(ai, audio)], 0, () => false);
+    if (first && "heard" in first) {
+      const text = certain(first.heard, strict).slice(0, 8000);
+      if (!calls(text)) return text;
+      // 이름을 미리 알려 주면 다른 말도 그 이름으로 적을 때가 있어, 확인할 때는 알려 주지 않는다.
+      const second = await byKey(keys, file, "");
+      const agreed = !second || !("heard" in second) || calls(certain(second.heard, strict));
+      console.log("voice doubt", agreed);
+      return agreed ? text : "";
+    }
+  }
   const ways: (() => Promise<Tried>)[] = [() => byKey(keys, new File([audio], `voice.${ending}`, { type })), ...(ai ? [() => byCloudflare(ai, audio)] : [])];
   const kind = !calling ? "talk" : strict ? "break" : "call";
   const results = await firstHeard(calling ? ways.reverse() : ways, HEDGE_MS[kind], () => kind === "talk" || mayHedge(kind));
@@ -132,7 +147,7 @@ function firstHeard(ways: (() => Promise<Tried>)[], patience: number, mayOverlap
   });
 }
 
-async function byKey(keys: KeyStore, file: File): Promise<Tried> {
+async function byKey(keys: KeyStore, file: File, prompt = NAME): Promise<Tried> {
   for (const [id, model] of HEARS) {
     const key = await keys.reveal(id);
     if (!key) continue;
@@ -143,7 +158,7 @@ async function byKey(keys: KeyStore, file: File): Promise<Tried> {
     // 확신을 알려 주는 형식은 Whisper만 된다.
     form.set("response_format", id === "groq" ? "verbose_json" : "json");
     // 드문 이름을 알아듣게 미리 알려 준다. 시키는 말을 함께 적으면 잡음을 그 말로 적는 일이 있어 이름만 적는다.
-    form.set("prompt", NAME);
+    if (prompt) form.set("prompt", prompt);
     const since = Date.now();
     const response = await fetch(`${provider(id)!.base}/audio/transcriptions`, {
       method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(20_000),
