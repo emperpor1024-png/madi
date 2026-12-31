@@ -58,8 +58,8 @@ function certain({ text, segments }: Heard, strict: boolean): string {
  */
 const HEDGE_MS = { call: 0, break: 1_000, talk: 700 };
 /** 듣기만 하는 때에 Groq에도 맡기는 횟수. 텔레비전 소리에 하루 100번을 다 쓰지 않게 한다. 서버가 새로 뜨면 다시 세므로 어림이다. */
-const HEDGES = { call: { minute: 4, day: 40 }, break: { minute: 3, day: 20 } };
-const hedged: Record<keyof typeof HEDGES, number[]> = { call: [], break: [] };
+const HEDGES = { call: { minute: 4, day: 40 }, break: { minute: 3, day: 20 }, doubt: { minute: 4, day: 20 } };
+const hedged: Record<keyof typeof HEDGES, number[]> = { call: [], break: [], doubt: [] };
 
 function mayHedge(kind: keyof typeof HEDGES, now = Date.now()): boolean {
   const past = (hedged[kind] = hedged[kind].filter((t) => t > now - 86_400_000));
@@ -99,8 +99,9 @@ export async function transcribe(keys: KeyStore, request: Request, { ai, strict 
       const text = certain(first.heard, strict).slice(0, 8000);
       if (!calls(text)) return text;
       // 이름을 미리 알려 주면 다른 말도 그 이름으로 적을 때가 있어, 확인할 때는 알려 주지 않는다.
-      const second = await byKey(keys, file, "");
-      const agreed = !second || !("heard" in second) || calls(certain(second.heard, strict));
+      // 확인하지 못했으면 부르지 않은 것으로 본다. 1분이면 풀리고, 그 전에는 원치 않는 화면이 뜨는 쪽이 더 나쁘다.
+      const second = mayHedge("doubt") ? await byKey(keys, file, "") : undefined;
+      const agreed = !!second && "heard" in second && calls(certain(second.heard, strict));
       console.log("voice doubt", agreed);
       return agreed ? text : "";
     }

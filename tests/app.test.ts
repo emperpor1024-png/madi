@@ -686,15 +686,29 @@ test("부르지 않았는데 나온 뒤에는 두 곳이 모두 이름을 들었
   expect(h.state.heard!.get("prompt")).toBeNull();
   h.state.speech = "자비스";
   expect(await hear()).toEqual({ text: "", called: true });
-  // 확인할 쪽이 막혔으면 부른 것을 놓치지 않는다.
-  h.state.voiceStatus = 429;
-  expect((await hear()).called).toBe(true);
+  // 확인하지 못했으면 부른 것으로 보지 않는다.
+  for (const status of [429, 500]) {
+    h.state.voiceStatus = status;
+    expect((await hear()).called, String(status)).toBe(false);
+  }
   h.state.voiceStatus = 200;
   // 이름이 없으면 Groq을 쓰지 않는다.
   first = "텔레비전 소리";
   h.state.heard = null;
   expect((await hear()).called).toBe(false);
   expect(h.state.heard).toBeNull();
+  // 1분에 네 번까지만 확인하고, 넘으면 부른 것으로 보지 않는다.
+  first = "자비스";
+  expect((await hear()).called).toBe(false);
+  expect(h.state.heard).toBeNull();
+  // 키가 없어도 같다.
+  const real = Date.now;
+  const later = vi.spyOn(Date, "now").mockImplementation(() => real() + 61_000);
+  await h.call("DELETE", "/providers/groq/key");
+  expect((await hear()).called).toBe(false);
+  await h.call("PUT", "/providers/groq/key", { key: LLM_KEY });
+  expect((await hear()).called).toBe(true);
+  later.mockRestore();
   delete h.env.AI;
 });
 
