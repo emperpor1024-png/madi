@@ -7,8 +7,27 @@ permissions:
 jobs:
   look:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts >/dev/null & pip install -q onnx numpy >/dev/null & wait
       - run: |
-          curl -sS -i "https://huggingface.co/api/models/132262b/supertonic-3-onnx-web" | head -c 900; echo
-          for q in "supertonic-3 onnx" "supertonic-3-onnx-web" "supertonic 3 int8" "supertonic-3-quant" "supertonic-3"; do echo "== $q"; curl -sS -G --data-urlencode "search=$q" --data "limit=40" "https://huggingface.co/api/models" | jq -r '.[]|"\(.id) \(.lastModified) dl=\(.downloads) likes=\(.likes)"'; done
-          for R in vikasghodke/Supertonic-3-ONNX-INT8 Kyumdroid/supertonic-3-quant; do echo "== $R"; curl -sS "https://huggingface.co/api/models/$R" | jq -c '{sha,error}'; curl -sS "https://huggingface.co/api/models/$R/tree/main?recursive=true" | jq -r 'if type=="array" then .[]|"\(.size) \(.path)" else . end'; done
+          mkdir -p full wav
+          B=https://huggingface.co/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b
+          for f in onnx/tts.json onnx/unicode_indexer.json voice_styles/M1.json onnx/duration_predictor.onnx onnx/text_encoder.onnx onnx/vector_estimator.onnx onnx/vocoder.onnx; do curl -sSfL -o full/$(basename $f) $B/$f & done; wait
+          sha256sum full/*
+      - run: |
+          python light/quantize.py full int8
+          N="node --expose-gc --experimental-strip-types --no-warnings light/run.mjs"
+          $N full out-full 8
+          $N int8 out-int8 8
+          $N full,full,int8,full out-vector8 8
+          $N full,full,full,int8 out-vocoder8 8
+          $N full out-full10 10
+          $N full out-full5 5
+          python light/compare.py out-full out-int8 out-vector8 out-vocoder8 out-full10 out-full5
+          ls -l int8; sha256sum int8/*
+      - uses: actions/upload-artifact@v4
+        with: { name: wav, path: wav, retention-days: 7 }
