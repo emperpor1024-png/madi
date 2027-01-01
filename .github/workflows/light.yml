@@ -1,0 +1,15 @@
+name: light-voice
+on:
+  push:
+    branches: [light-voice]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          R=132262b/supertonic-3-onnx-web
+          curl -sS "https://huggingface.co/api/models/$R" | jq '{sha,lastModified,license:.cardData.license,downloads,gated}'
+          curl -sS "https://huggingface.co/api/models/$R/tree/main?recursive=true" | jq -r '.[]|"\(.size) \(.path) \(.lfs.oid // .oid)"'
+          curl -sSL "https://huggingface.co/$R/raw/main/README.md" | head -c 9000
