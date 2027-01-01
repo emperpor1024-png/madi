@@ -19,15 +19,17 @@ jobs:
           for f in onnx/tts.json onnx/unicode_indexer.json voice_styles/M1.json onnx/duration_predictor.onnx onnx/text_encoder.onnx onnx/vector_estimator.onnx onnx/vocoder.onnx; do curl -sSfL -o full/$(basename $f) $B/$f & done; wait
           sha256sum full/*
       - run: |
-          python light/quantize.py full int8
+          python light/quantize.py full int8 8 & python light/quantize.py full int16 16 & wait
           N="node --expose-gc --experimental-strip-types --no-warnings light/run.mjs"
           $N full out-full 8
+          # 시간과 메모리를 재는 것이라 하나씩 돌린다.
+          $N int8,int8,int8,int16 out-mix 8
+          $N full,full,full,int16 out-vocoder16 8
           $N int8 out-int8 8
-          $N full,full,int8,full out-vector8 8
-          $N full,full,full,int8 out-vocoder8 8
-          $N full out-full10 10
-          $N full out-full5 5
-          python light/compare.py out-full out-int8 out-vector8 out-vocoder8 out-full10 out-full5
-          ls -l int8; sha256sum int8/*
+          $N full,full,int16,full out-vector16 8
+          $N int16,int16,full,full out-front16 8
+          $N int8,int8,full,full out-front8 8
+          python light/compare.py out-full out-mix out-vocoder16 out-int8 out-vector16 out-front16 out-front8
+          ls -l int8 int16
       - uses: actions/upload-artifact@v4
         with: { name: wav, path: wav, retention-days: 7 }
