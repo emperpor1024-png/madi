@@ -396,6 +396,12 @@ test("몇 분 뒤나 날짜 없는 한 번은 매일 되풀이되지 않는다",
   expect((await add({ what: "say_text", title: "a", text: "a", at_time: "08:00" })).error).toContain("repeat");
 });
 
+test("요일은 DB에서도 0부터 6까지만 받는다", async () => {
+  const insert = (weekdays: string) => h.pool.query("insert into jobs (user_id, kind, title, detail, at_time, weekdays, next_run_at) values ($1, 'remind', 'a', 'a', '08:00', $2, now())", [OWNER.id, weekdays]);
+  await insert("{0,6}");
+  for (const wrong of ["{7}", "{-1,2}", "{NULL}"]) await expect(insert(wrong), wrong).rejects.toThrow("jobs_weekdays_check");
+});
+
 test("쓰지 않는 칸을 null로 채우거나 요일과 시각을 간격으로 적어도 한 번에 만든다", async () => {
   const empty = { task: null, mail_from: null, mail_words: null, repo: null, after_minutes: null, run_date: null, every_minutes: null };
   expect((await add({ ...empty, weekdays: null, repeat: "daily", what: "say_text", title: "a", text: "a", at_time: "08:00" })).when).toBe("매일 오전 8시");
