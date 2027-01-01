@@ -9,7 +9,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: |
-          R=132262b/supertonic-3-onnx-web
-          curl -sS "https://huggingface.co/api/models/$R" | jq '{sha,lastModified,license:.cardData.license,downloads,gated}'
-          curl -sS "https://huggingface.co/api/models/$R/tree/main?recursive=true" | jq -r '.[]|"\(.size) \(.path) \(.lfs.oid // .oid)"'
-          curl -sSL "https://huggingface.co/$R/raw/main/README.md" | head -c 9000
+          curl -sS -i "https://huggingface.co/api/models/132262b/supertonic-3-onnx-web" | head -c 900; echo
+          for q in "supertonic-3 onnx" "supertonic-3-onnx-web" "supertonic 3 int8" "supertonic-3-quant" "supertonic-3"; do echo "== $q"; curl -sS -G --data-urlencode "search=$q" --data "limit=40" "https://huggingface.co/api/models" | jq -r '.[]|"\(.id) \(.lastModified) dl=\(.downloads) likes=\(.likes)"'; done
+          for R in vikasghodke/Supertonic-3-ONNX-INT8 Kyumdroid/supertonic-3-quant; do echo "== $R"; curl -sS "https://huggingface.co/api/models/$R" | jq -c '{sha,error}'; curl -sS "https://huggingface.co/api/models/$R/tree/main?recursive=true" | jq -r 'if type=="array" then .[]|"\(.size) \(.path)" else . end'; done
