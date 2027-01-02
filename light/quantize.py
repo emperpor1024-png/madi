@@ -1,9 +1,9 @@
-"""공식 supertonic-3의 가중치만 int8로 줄인다. 계산은 그대로 float32로 한다. 실행: quantize.py <원본 폴더> <새 폴더>"""
+"""공식 supertonic-3의 가중치만 int8이나 int16으로 줄인다. 계산은 그대로 float32로 한다. 실행: quantize.py <원본 폴더> <새 폴더> <8|16> <이름...>"""
 import sys, pathlib, collections
 import numpy as np, onnx
 from onnx import helper, numpy_helper, TensorProto
 
-def light(src, dst, bits=8, only=None):
+def light(src, dst, bits=8):
     model = onnx.load(src)
     graph = model.graph
     used = collections.defaultdict(list)
@@ -38,4 +38,4 @@ def light(src, dst, bits=8, only=None):
     print(src.name, "opset", model.opset_import[0].version, f"{src.stat().st_size/1e6:.1f}MB -> {dst.stat().st_size/1e6:.1f}MB", dict(kinds), "float left", dict(left), flush=True)
 
 a, b = map(pathlib.Path, sys.argv[1:3]); b.mkdir(exist_ok=True)
-for name in ["duration_predictor", "text_encoder", "vector_estimator", "vocoder"]: light(a / f"{name}.onnx", b / f"{name}.onnx", int(sys.argv[3]))
+for name in sys.argv[4:]: light(a / f"{name}.onnx", b / f"{name}.onnx", int(sys.argv[3]))

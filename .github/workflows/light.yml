@@ -13,19 +13,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - run: npm ci --ignore-scripts >/dev/null & pip install -q onnx numpy >/dev/null & wait
+      - run: npm ci --ignore-scripts >/dev/null & pip install -q onnx==1.24.0 numpy==2.6.0 >/dev/null & wait
       - run: |
           mkdir -p full wav
           B=https://huggingface.co/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b
           for f in onnx/tts.json onnx/unicode_indexer.json voice_styles/M1.json onnx/duration_predictor.onnx onnx/text_encoder.onnx onnx/vector_estimator.onnx onnx/vocoder.onnx; do curl -sSfL -o full/$(basename $f) $B/$f & done; wait
           sha256sum full/*
       - run: |
-          python light/quantize.py full int8 8 & python light/quantize.py full int16 16 & wait
-          N="node --expose-gc --experimental-strip-types --no-warnings light/run.mjs"
-          $N full out-full 8
-          $N int8,int8,int8,int16 out-mix 8 & $N int8,int8,int8,int16 out-mix5 5 & wait
-          python light/compare.py out-full out-mix out-mix5
-      - run: |
-          mkdir -p light-samples; cp wav/out-full-[123].wav wav/out-mix-[123].wav light-samples/
-          git config user.name github-actions; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add light-samples; git commit -qm "가벼운 집사 목소리의 비교 소리"; git push -q
+          for n in duration_predictor text_encoder vector_estimator; do python light/quantize.py full out 8 $n & done; python light/quantize.py full out 16 vocoder & wait
+          python light/pieces.py pieces out/*.onnx | tee light.txt
+          put() { sed -i "s/light(\"$1.onnx\", 1, \"[A-Z_]*\")/light(\"$1.onnx\", $2, \"$3\")/" src/shared/butler-files.ts; }
+          while read -r _ name size sum; do put "${name%.onnx}" "$size" "$sum"; done < light.txt
+          grep 'light("' src/shared/butler-files.ts
+          npm run build >/dev/null
+          npx vitest run light/iphone.test.ts --disable-console-intercept

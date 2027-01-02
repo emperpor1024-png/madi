@@ -11,10 +11,13 @@ export interface Source {
   sha256?: string;
   /** 조각을 주지 않는 브라우저가 대신 받을 마디 서버의 주소. 뒤에 조각 번호를 붙인다. */
   relay?: string;
+  /** 우리가 미리 조각내 올린 파일. 마디 서버로만 받는다. */
+  split?: true;
 }
 
+type Sized = Required<Pick<Source, "url" | "bytes" | "sha256">> & Pick<Source, "split">;
 const from = (path: string, bytes: number, sha256: string) => ({ url: `${MODEL}/${path}`, bytes, sha256 });
-export const PARTS: Record<Part, Required<Omit<Source, "relay">>> = {
+export const PARTS: Record<Part, Sized> = {
   config: from("onnx/tts.json", 8_253, "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"),
   letters: from("onnx/unicode_indexer.json", 277_676, "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f"),
   voice: from("voice_styles/M1.json", 291_748, "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b"),
@@ -22,6 +25,17 @@ export const PARTS: Record<Part, Required<Omit<Source, "relay">>> = {
   text: from("onnx/text_encoder.onnx", 36_416_150, "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"),
   vector: from("onnx/vector_estimator.onnx", 256_534_781, "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"),
   sound: from("onnx/vocoder.onnx", 101_424_195, "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"),
+};
+
+/** 같은 모델의 숫자를 짧게 줄인 판(light/quantize.py). 메모리가 적은 iPhone에서 쓴다. 조각마다 파일 하나다. */
+const LIGHT_MODEL = "https://raw.githubusercontent.com/emperpor1024-png/madi/LIGHT_COMMIT";
+const light = (name: string, bytes: number, sha256: string): Sized => ({ url: `${LIGHT_MODEL}/${name}`, bytes, sha256, split: true });
+export const LIGHT_PARTS: Record<Part, Sized> = {
+  ...PARTS,
+  duration: light("duration_predictor.onnx", 1, "LIGHT_DURATION"),
+  text: light("text_encoder.onnx", 1, "LIGHT_TEXT"),
+  vector: light("vector_estimator.onnx", 1, "LIGHT_VECTOR"),
+  sound: light("vocoder.onnx", 1, "LIGHT_SOUND"),
 };
 
 /** 받은 파일이 우리가 정한 것이 아니거나 받지 못했다. 까닭을 앞에 적는다. */
@@ -62,7 +76,7 @@ const unranged = new WeakSet<Source>();
 async function fetchPiece(source: Source, i: number, get: typeof fetch): Promise<Uint8Array<ArrayBuffer>> {
   const whole = count(source) === 1;
   const { from, to } = rangeOf(source, i);
-  const relayed = !whole && !!source.relay && unranged.has(source);
+  const relayed = !!source.relay && (!!source.split || (!whole && unranged.has(source)));
   const stop = new AbortController();
   let stalled = setTimeout(() => stop.abort(), STALLED_MS);
   try {

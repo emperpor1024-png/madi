@@ -856,17 +856,17 @@ test("두 모델이 모두 1분 한도에 걸리면 먼저 풀리는 쪽을 기�
 
 test("목소리 파일은 정해 둔 것만 조각으로 대신 받아 준다", async () => {
   const state = h.services;
-  const got = await h.call("GET", "/butler/text/1");
+  const got = await h.call("GET", "/butler/full/text/1");
   expect([got.status, got.text, state.ranges]).toEqual([200, "piece", ["bytes=4194304-8388607"]]);
   // 마지막 조각은 파일 끝까지만 청한다.
-  await h.call("GET", "/butler/text/8");
+  await h.call("GET", "/butler/full/text/8");
   expect(state.ranges.at(-1)).toBe("bytes=33554432-36416149");
-  for (const path of ["/butler/text/9", "/butler/secret/0", "/butler/constructor/0", "/butler/text/x"]) expect((await h.call("GET", path)).status, path).toBe(404);
+  for (const path of ["/butler/full/text/9", "/butler/full/secret/0", "/butler/full/constructor/0", "/butler/full/text/x"]) expect((await h.call("GET", path)).status, path).toBe(404);
   expect(state.ranges).toHaveLength(2);
   // 통째로 오면 흘려보내지 않는다.
   state.rangeStatus = 200;
-  expect((await h.call("GET", "/butler/text/0")).status).toBe(502);
+  expect((await h.call("GET", "/butler/full/text/0")).status).toBe(502);
   state.rangeStatus = 206;
   h.cookies.clear();
-  expect((await h.call("GET", "/butler/text/0")).status).toBe(401);
+  expect((await h.call("GET", "/butler/full/text/0")).status).toBe(401);
 });

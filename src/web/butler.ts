@@ -1,18 +1,21 @@
 import wasm from "virtual:ort-wasm";
 import { tongueOf } from "../shared/butler";
-import { isKept, PARTS, type File, type Part, type Source } from "../shared/butler-files";
+import { isKept, LIGHT_PARTS, PARTS, type File, type Part, type Source } from "../shared/butler-files";
 import { api } from "./api";
 import { onIphone } from "./device";
 import type { FromWorker, ToWorker } from "./butler-worker";
 
-const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...PARTS };
-for (const part of Object.keys(PARTS) as Part[]) FILES[part] = { ...PARTS[part], relay: new URL(`/api/butler/${part}`, location.href).href };
-const CACHE = "madi-butler-v2";
-const KEY = "madi-butler";
-/** 켜는 동안에만 남긴다. 다음에 열었을 때 남아 있으면 켜다가 앱이 꺼진 것이다. */
-const STARTING = "madi-butler-starting";
+/** iPhone은 원래 판을 올리다가 화면이 통째로 꺼졌다(2026-12-27 실제 기기). 줄인 판만 쓴다. */
+const light = onIphone;
+const parts = light ? LIGHT_PARTS : PARTS;
+const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...parts };
+for (const part of Object.keys(parts) as Part[]) FILES[part] = { ...parts[part], relay: new URL(`/api/butler/${light ? "light" : "full"}/${part}`, location.href).href };
+const CACHE = light ? "madi-butler-light-v1" : "madi-butler-v2";
+const KEY = light ? "madi-butler-light" : "madi-butler";
+/** 켜거나 소리를 만드는 동안에만 남긴다. 다음에 열었을 때 남아 있으면 그러다가 앱이 꺼진 것이다. */
+const STARTING = `${KEY}-starting`;
 /** 한 번이라도 켜졌으면 남긴다. 받은 것이 사라졌을 때 말없이 다시 받지 않으려고 본다. */
-const HAD = "madi-butler-had";
+const HAD = `${KEY}-had`;
 /** 짧은 한마디에 이보다 오래 걸리면 기기 목소리가 낫다. */
 const TOO_SLOW_MS = 2_500;
 /** 한 문장을 이만큼 기다려도 안 나오면 기기 목소리로 읽는다. */
@@ -65,15 +68,17 @@ function hear(message: FromWorker) {
     shut(`이 기기에서는 한마디에 ${(message.ms / 1000).toFixed(1)}초가 걸려 켜지 않았습니다.`);
   } else if (message.t === "made") {
     const done = waiting.get(message.id);
+    waiting.delete(message.id);
+    idle();
     if (!done) return;
     const sound = speaker!.createBuffer(1, message.sound.length, message.rate);
     sound.copyToChannel(message.sound, 0);
     done(sound);
-    waiting.delete(message.id);
   } else if (message.id) {
     if (message.why !== "dropped") console.error("butler", message.why);
     waiting.get(message.id)?.(null);
     waiting.delete(message.id);
+    idle();
   } else {
     console.error("butler", message.why);
     api.butler({ result: "failed", why: message.why.slice(0, 200) });
@@ -87,24 +92,30 @@ function hear(message: FromWorker) {
   }
 }
 
+/** 만들 것이 없으면 표시를 지운다. */
+const idle = () => { if (!waiting.size) localStorage.removeItem(STARTING); };
+
 const create = (text: string, first: boolean) => new Promise<AudioBuffer | null>((done) => {
   const id = ++last;
   waiting.set(id, done);
+  localStorage.setItem(STARTING, "1");
   worker!.postMessage({ t: "make", id, text, tongue: tongueOf(text), first } satisfies ToWorker);
 });
 
 function open() {
-  if (worker || onIphone) return;
+  if (worker) return;
   become({ t: "getting", bytes: 0 });
   worker = new Worker(new URL("./butler-worker.ts", import.meta.url), { type: "module" });
   const mine = worker;
   // 끈 뒤에 늦게 온 말은 듣지 않는다.
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if (worker === mine) hear(data); };
   worker.onerror = (e) => { if (worker === mine) hear({ t: "failed", why: e.message }); };
-  worker.postMessage({ t: "load", files: FILES, cache: CACHE } satisfies ToWorker);
+  worker.postMessage({ t: "load", files: FILES, cache: CACHE, light } satisfies ToWorker);
 }
 
 export const butler = {
+  /** 받을 크기(MB) */
+  size: Math.round(Object.values(parts).reduce((sum, { bytes }) => sum + bytes, 0) / 1e6),
   now: () => state,
   watch(watch: (state: ButlerState) => void) {
     watchers.add(watch);
@@ -112,17 +123,16 @@ export const butler = {
   },
   /** 켜 두었으면 앱을 열 때 미리 준비한다. */
   wake() {
-    if (onIphone) return;
     butler.prime();
     if (worker || localStorage.getItem(KEY) !== "on") return;
     if (localStorage.getItem(STARTING)) {
       localStorage.removeItem(KEY);
       api.butler({ result: "crashed" });
-      return shut("지난번에 켜다가 앱이 꺼졌습니다. 이 기기에는 버거울 수 있어 꺼 두었습니다.");
+      return shut("지난번에 이 목소리를 쓰다가 앱이 꺼졌습니다. 이 기기에는 버거울 수 있어 꺼 두었습니다.");
     }
     if (!localStorage.getItem(HAD)) return open();
-    // 저장 공간이 모자라면 브라우저가 지우기도 한다. 이동통신으로 400MB를 말없이 다시 받지 않는다.
-    void caches.open(CACHE).then((cache) => isKept(cache, PARTS.vector)).then((kept) => {
+    // 저장 공간이 모자라면 브라우저가 지우기도 한다. 이동통신으로 수백 MB를 말없이 다시 받지 않는다.
+    void caches.open(CACHE).then((cache) => isKept(cache, FILES.vector)).then((kept) => {
       if (worker || localStorage.getItem(KEY) !== "on") return;
       if (kept) return open();
       localStorage.removeItem(KEY);
@@ -130,7 +140,6 @@ export const butler = {
     });
   },
   turnOn() {
-    if (onIphone) return;
     localStorage.setItem(KEY, "on");
     localStorage.removeItem(STARTING);
     void navigator.storage?.persist?.();
@@ -185,11 +194,10 @@ export const butler = {
   },
 };
 
-/** iPhone은 모델을 올리다가 화면이 통째로 꺼진다(2026-12-27 실제 기기). 켜 둔 표시와 받아 둔 400MB를 지운다. */
-if (onIphone) {
-  if (localStorage.getItem(STARTING)) api.butler({ result: "crashed" });
-  for (const key of [KEY, HAD, STARTING]) localStorage.removeItem(key);
-  for (const name of [CACHE, "madi-butler-v1"]) void globalThis.caches?.delete(name).catch(() => undefined);
+/** iPhone에 남은 원래 판의 표시와 받아 둔 400MB를 지운다. */
+if (light) {
+  for (const key of ["madi-butler", "madi-butler-had", "madi-butler-starting"]) localStorage.removeItem(key);
+  for (const name of ["madi-butler-v2", "madi-butler-v1"]) void globalThis.caches?.delete(name).catch(() => undefined);
 }
 
 // 켜는 중에 스스로 닫은 것은 꺼진 것으로 치지 않는다.
