@@ -4,7 +4,7 @@ import * as ort from "onnxruntime-web/wasm";
 import { idsOf } from "../src/shared/butler.ts";
 const [order, opts] = [process.argv[2], JSON.parse(process.argv[3])];
 ort.env.wasm.numThreads = 1; ort.env.logLevel = "error";
-let heap; const M = WebAssembly.instantiate; WebAssembly.instantiate = async (...a) => { const r = await M(...a); const i = r.instance ?? r; heap = Object.values(i.exports).find((x) => x instanceof WebAssembly.Memory) ?? heap; return r; };
+let heap; const Mem = WebAssembly.Memory; WebAssembly.Memory = function (d) { return (heap = new Mem(d)); }; const M = WebAssembly.instantiate; WebAssembly.instantiate = async (...a) => { const r = await M(...a); const i = r.instance ?? r; heap = Object.values(i.exports).find((x) => x instanceof Mem) ?? heap; return r; };
 const names = { d: "duration_predictor", t: "text_encoder", v: "vector_estimator", s: "vocoder" }, S = {}, log = [];
 const mb = () => `${order[log.length] ?? ""}${heap ? Math.round(heap.buffer.byteLength / 1e6) : "?"}`;
 for (const k of order) { S[k] = await ort.InferenceSession.create(readFileSync(`out/${names[k]}.onnx`), { executionProviders: ["wasm"], ...opts }); log.push(mb()); }
