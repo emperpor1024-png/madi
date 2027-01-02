@@ -107,17 +107,38 @@ test("소리 길이 열려 있어도 끝났다는 신호가 없으면 기기 목
   expect(read).toEqual(["하나입니다."]);
 });
 
-test("iPhone에서는 켜지 않고, 켜 두었던 표시와 받은 파일을 지운다", async () => {
+const IPHONE = { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)" };
+
+test("iPhone은 원래 판의 표시와 파일을 지우고, 줄인 판만 마디 서버에서 받는다", async () => {
   const dropped: string[] = [];
   vi.stubGlobal("caches", { delete: async (name: string) => !!dropped.push(name) });
-  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)" });
+  vi.stubGlobal("navigator", IPHONE);
   localStorage.setItem("madi-butler", "on");
   localStorage.setItem("madi-butler-starting", "1");
   const { butler } = await import("../src/web/butler");
   expect([localStorage.getItem("madi-butler"), localStorage.getItem("madi-butler-starting"), dropped[0]]).toEqual([null, null, "madi-butler-v2"]);
+  // 스스로 켜기 전에는 받지 않는다.
   butler.wake();
+  expect([FakeWorker.all.length, butler.now().t]).toEqual([0, "off"]);
   butler.turnOn();
-  expect([FakeWorker.all.length, butler.now().t, localStorage.getItem("madi-butler")]).toEqual([0, "off", null]);
+  const load = FakeWorker.all[0]!.sent[0] as unknown as { light: boolean; cache: string; files: Record<string, { split?: true; relay?: string }> };
+  expect([load.light, load.cache, load.files.vector!.split, load.files.vector!.relay]).toEqual([true, "madi-butler-light-v1", true, "https://madi.test/api/butler/light/vector"]);
+});
+
+test("소리를 만들다가 앱이 꺼졌으면 다음에는 켜지 않는다", async () => {
+  vi.stubGlobal("navigator", IPHONE);
+  const first = await turnedOn();
+  expect(localStorage.getItem("madi-butler-light-starting")).toBeNull();
+  first.butler.make(["하나입니다.", "둘입니다."]);
+  first.worker.tell(sound(first.worker.makes("하나입니다.")[0]!.id));
+  expect(localStorage.getItem("madi-butler-light-starting")).toBe("1");
+  first.worker.tell({ t: "failed", id: first.worker.makes("둘입니다.")[0]!.id, why: "dropped" });
+  expect(localStorage.getItem("madi-butler-light-starting")).toBeNull();
+  first.butler.make(["셋입니다."]);
+  vi.resetModules();
+  const { butler } = await import("../src/web/butler");
+  butler.wake();
+  expect([FakeWorker.all.length, butler.now(), localStorage.getItem("madi-butler-light")]).toEqual([1, { t: "off", why: expect.stringContaining("앱이 꺼졌습니다") }, null]);
 });
 
 test("첫마디는 쉼표까지만 먼저 만들고, 첫소리가 난 때를 한 번 알린다", async () => {

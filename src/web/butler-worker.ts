@@ -1,4 +1,4 @@
-import * as ort from "onnxruntime-web/webgpu";
+import type * as Ort from "onnxruntime-web/webgpu";
 import { idsOf, type Tongue } from "../shared/butler";
 import { fileOf, load as read, remove, soundOf, store, trimmed, type File, type Source } from "../shared/butler-files";
 
@@ -6,11 +6,13 @@ import { fileOf, load as read, remove, soundOf, store, trimmed, type File, type 
 const STEPS = 8;
 /** 대답의 첫마디는 빨리 나오는 것이 먼저라 덜 다듬는다. */
 const FIRST_STEPS = 5;
+/** 한마디에 이보다 오래 걸리는 기기는 다음 문장이 밀리지 않게 끝까지 덜 다듬는다. */
+const BRISK_MS = 1_200;
 /** 주인이 들어 보고 고른 빠르기 */
 const SPEED = 1.07;
 
 export type ToWorker =
-  | { t: "load"; files: Record<File, Source>; cache: string }
+  | { t: "load"; files: Record<File, Source>; cache: string; light: boolean }
   | { t: "make"; id: number; text: string; tongue: Tongue; first: boolean }
   | { t: "drop"; upTo: number };
 export type FromWorker =
@@ -32,9 +34,12 @@ class Broken extends Error {
   constructor(readonly key: File, why: unknown) { super(`${key} ${why}`); }
 }
 
-let sessions: ort.InferenceSession[] = [];
+/** 줄인 판은 그래픽 칩을 쓰지 않는 가벼운 것으로 돌린다. 더 빠르고 메모리도 덜 쓴다. */
+let ort: typeof Ort;
+let sessions: Ort.InferenceSession[] = [];
 let engine: Awaited<ReturnType<typeof start>> | undefined;
 let dropped = 0;
+let rest = STEPS;
 /** 하나씩 차례로 만든다. */
 let line: Promise<unknown> = Promise.resolve();
 
@@ -44,7 +49,8 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
   else line = line.then(() => make(data)).catch((e) => tell({ t: "failed", id: data.id, why: String(e) }));
 };
 
-async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
+async function load({ files, cache: name, light }: Extract<ToWorker, { t: "load" }>) {
+  ort = light ? await import("onnxruntime-web/wasm") as unknown as typeof Ort : await import("onnxruntime-web/webgpu");
   const cache = await caches.open(name);
   // 확인값은 받을 때만 본다. 열 때마다 세면 그만큼 늦어지므로, 읽지 못하는 파일만 아래에서 지운다.
   for (const source of Object.values(files)) await store(cache, source, (bytes) => tell({ t: "got", bytes }));
@@ -53,7 +59,8 @@ async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
   tell({ t: "starting" });
   const file = (key: File) => read(cache, files[key]);
   // iPhone이 오래됐거나 막혀 있으면 그래픽 칩 없이 돌린다. 느리면 켜지 않는다.
-  let gpu = !!await (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu?.requestAdapter().catch(() => null);
+  // 줄인 판은 메모리를 적게 쓰려는 것이라 그래픽 칩에 한 벌 더 올리지 않는다.
+  let gpu = !light && !!await (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu?.requestAdapter().catch(() => null);
   // 처음 한 번은 준비하느라 느리다. 두 번째에 걸린 시간이 실제로 기다릴 시간에 가깝다.
   const warm = async () => { engine = await start(file, gpu); await engine(HELLO, "ko", () => false); return engine; };
   try {
@@ -68,14 +75,17 @@ async function load({ files, cache: name }: Extract<ToWorker, { t: "load" }>) {
     if (e instanceof Broken) await remove(cache, files[e.key]);
     throw e;
   }
+  const steps = light ? FIRST_STEPS : STEPS;
   const since = performance.now();
-  await engine(HELLO, "ko", () => false);
-  tell({ t: "ready", ms: Math.round(performance.now() - since), gpu });
+  await engine(HELLO, "ko", () => false, steps);
+  const ms = Math.round(performance.now() - since);
+  rest = (ms * STEPS) / steps > BRISK_MS ? FIRST_STEPS : STEPS;
+  tell({ t: "ready", ms, gpu });
 }
 
 async function make({ id, text, tongue, first }: Extract<ToWorker, { t: "make" }>) {
   const stale = () => id <= dropped;
-  const made = stale() ? undefined : await engine?.(text, tongue, stale, first ? FIRST_STEPS : STEPS);
+  const made = stale() ? undefined : await engine?.(text, tongue, stale, first ? FIRST_STEPS : rest);
   if (made) tell({ t: "made", id, ...made }, [made.sound.buffer]);
   else tell({ t: "failed", id, why: "dropped" });
 }
@@ -100,11 +110,12 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
     sessions.push(session);
     return session;
   };
-  const duration = await open("duration");
-  const textEncoder = await open("text");
+  // 큰 것부터 열면 그때 쓰고 비운 자리를 작은 것들이 이어 쓴다(258MB에서 225MB로 줄었다).
   const vector = await open("vector");
   const vocoder = await open("sound");
-  const run = async (session: ort.InferenceSession, feeds: Record<string, ort.Tensor>) => (await session.run(feeds))[session.outputNames[0]!]!;
+  const textEncoder = await open("text");
+  const duration = await open("duration");
+  const run = async (session: Ort.InferenceSession, feeds: Record<string, Ort.Tensor>) => (await session.run(feeds))[session.outputNames[0]!]!;
 
   const rate = config.ae.sample_rate;
   const chunk = config.ae.base_chunk_size * config.ttl.chunk_compress_factor;
@@ -121,7 +132,7 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
     if (!(samples > 0)) throw new Error(`no length ${seconds}`);
     const length = Math.ceil(samples / chunk);
     const latent_mask = new ort.Tensor("float32", new Float32Array(length).fill(1), [1, 1, length]);
-    let latent: ort.Tensor = new ort.Tensor("float32", Float32Array.from({ length: depth * length }, normal), [1, depth, length]);
+    let latent: Ort.Tensor = new ort.Tensor("float32", Float32Array.from({ length: depth * length }, normal), [1, depth, length]);
     for (let step = 0; step < steps; step++) {
       if (stale()) return;
       latent = await run(vector, {
