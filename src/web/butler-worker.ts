@@ -1,4 +1,4 @@
-import * as ort from "onnxruntime-web/webgpu";
+import type * as Ort from "onnxruntime-web/webgpu";
 import { idsOf, type Tongue } from "../shared/butler";
 import { fileOf, load as read, remove, soundOf, store, trimmed, type File, type Source } from "../shared/butler-files";
 
@@ -34,7 +34,9 @@ class Broken extends Error {
   constructor(readonly key: File, why: unknown) { super(`${key} ${why}`); }
 }
 
-let sessions: ort.InferenceSession[] = [];
+/** 줄인 판은 그래픽 칩을 쓰지 않는 가벼운 것으로 돌린다. 더 빠르고 메모리도 덜 쓴다. */
+let ort: typeof Ort;
+let sessions: Ort.InferenceSession[] = [];
 let engine: Awaited<ReturnType<typeof start>> | undefined;
 let dropped = 0;
 let rest = STEPS;
@@ -48,6 +50,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
 };
 
 async function load({ files, cache: name, light }: Extract<ToWorker, { t: "load" }>) {
+  ort = light ? await import("onnxruntime-web/wasm") as unknown as typeof Ort : await import("onnxruntime-web/webgpu");
   const cache = await caches.open(name);
   // 확인값은 받을 때만 본다. 열 때마다 세면 그만큼 늦어지므로, 읽지 못하는 파일만 아래에서 지운다.
   for (const source of Object.values(files)) await store(cache, source, (bytes) => tell({ t: "got", bytes }));
@@ -72,10 +75,11 @@ async function load({ files, cache: name, light }: Extract<ToWorker, { t: "load"
     if (e instanceof Broken) await remove(cache, files[e.key]);
     throw e;
   }
+  const steps = light ? FIRST_STEPS : STEPS;
   const since = performance.now();
-  await engine(HELLO, "ko", () => false);
+  await engine(HELLO, "ko", () => false, steps);
   const ms = Math.round(performance.now() - since);
-  rest = ms > BRISK_MS ? FIRST_STEPS : STEPS;
+  rest = (ms * STEPS) / steps > BRISK_MS ? FIRST_STEPS : STEPS;
   tell({ t: "ready", ms, gpu });
 }
 
@@ -110,7 +114,7 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
   const textEncoder = await open("text");
   const vector = await open("vector");
   const vocoder = await open("sound");
-  const run = async (session: ort.InferenceSession, feeds: Record<string, ort.Tensor>) => (await session.run(feeds))[session.outputNames[0]!]!;
+  const run = async (session: Ort.InferenceSession, feeds: Record<string, Ort.Tensor>) => (await session.run(feeds))[session.outputNames[0]!]!;
 
   const rate = config.ae.sample_rate;
   const chunk = config.ae.base_chunk_size * config.ttl.chunk_compress_factor;
@@ -127,7 +131,7 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
     if (!(samples > 0)) throw new Error(`no length ${seconds}`);
     const length = Math.ceil(samples / chunk);
     const latent_mask = new ort.Tensor("float32", new Float32Array(length).fill(1), [1, 1, length]);
-    let latent: ort.Tensor = new ort.Tensor("float32", Float32Array.from({ length: depth * length }, normal), [1, depth, length]);
+    let latent: Ort.Tensor = new ort.Tensor("float32", Float32Array.from({ length: depth * length }, normal), [1, depth, length]);
     for (let step = 0; step < steps; step++) {
       if (stale()) return;
       latent = await run(vector, {

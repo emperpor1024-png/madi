@@ -103,7 +103,7 @@ afterAll(async () => {
 
 
 /** 화면을 그리는 프로세스 가운데 가장 큰 것의 메모리(MB) */
-const mb = () => Math.max(...execSync("ps -eo rss,args | grep -- --type=renderer | grep -v grep").toString().trim().split("\n").map((l) => parseInt(l))) / 1000 | 0;
+const mb = () => { try { return Math.max(...execSync("ps -eo rss,args | grep -- --type=renderer | grep -v grep").toString().trim().split("\n").map((l) => parseInt(l))) / 1000 | 0; } catch { return 0; } };
 
 test("iPhone처럼 연 화면에서 줄인 판을 받아 켜고 말한다", async () => {
   await page.goto(`http://localhost:${PORT}/#/settings`);
@@ -113,12 +113,13 @@ test("iPhone처럼 연 화면에서 줄인 판을 받아 켜고 말한다", asyn
   const watch = setInterval(() => { peak = Math.max(peak, mb()); }, 250);
   const since = Date.now();
   await head.getByText("받아서 켜기").tap();
-  await head.getByText("켜짐").waitFor({ timeout: 90_000 }).catch(async (e) => { console.log(await head.textContent(), await page.locator(".hint").allTextContents()); throw e; });
+  await head.getByText("켜짐").waitFor({ timeout: 45_000 }).catch(async (e) => { console.log(await head.textContent(), await page.locator(".hint").allTextContents()); throw e; });
   console.log("켜짐", Date.now() - since, "ms, 지금", mb(), "MB, 가장 클 때", peak, "MB", (await page.locator(".hint").allTextContents()).find((t) => t.includes("만드는 데")));
   const files = asked.length;
   peak = 0;
   await head.getByText("들어 보기").tap();
   await page.waitForTimeout(12_000);
+  await page.screenshot({ path: "/tmp/x.png" });
   console.log("말한 뒤", mb(), "MB, 가장 클 때", peak, "MB");
   await page.reload();
   const again = Date.now();

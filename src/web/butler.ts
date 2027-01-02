@@ -1,4 +1,5 @@
 import wasm from "virtual:ort-wasm";
+import lightWasm from "virtual:ort-wasm-light";
 import { tongueOf } from "../shared/butler";
 import { isKept, LIGHT_PARTS, PARTS, type File, type Part, type Source } from "../shared/butler-files";
 import { api } from "./api";
@@ -8,7 +9,7 @@ import type { FromWorker, ToWorker } from "./butler-worker";
 /** iPhone은 원래 판을 올리다가 화면이 통째로 꺼졌다(2026-12-27 실제 기기). 줄인 판만 쓴다. */
 const light = onIphone;
 const parts = light ? LIGHT_PARTS : PARTS;
-const FILES: Record<File, Source> = { wasm: { url: new URL(wasm, location.href).href }, ...parts };
+const FILES: Record<File, Source> = { wasm: { url: new URL(light ? lightWasm : wasm, location.href).href }, ...parts };
 for (const part of Object.keys(parts) as Part[]) FILES[part] = { ...parts[part], relay: new URL(`/api/butler/${light ? "light" : "full"}/${part}`, location.href).href };
 const CACHE = light ? "madi-butler-light-v1" : "madi-butler-v2";
 const KEY = light ? "madi-butler-light" : "madi-butler";
