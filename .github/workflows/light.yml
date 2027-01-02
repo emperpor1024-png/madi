@@ -25,5 +25,7 @@ jobs:
           put() { sed -i "s/light(\"$1.onnx\", 1, \"[A-Z_]*\")/light(\"$1.onnx\", $2, \"$3\")/" src/shared/butler-files.ts; }
           while read -r _ name size sum; do put "${name%.onnx}" "$size" "$sum"; done < light.txt
           grep 'light("' src/shared/butler-files.ts
-          npm run build >/dev/null
-          npx vitest run light/iphone.test.ts --disable-console-intercept
+          X='{"enableCpuMemArena":false,"enableMemPattern":false}'
+          P='{"extra":{"session":{"disable_prepacking":"1"}}}'
+          XP='{"enableCpuMemArena":false,"enableMemPattern":false,"extra":{"session":{"disable_prepacking":"1"}}}'
+          for o in "dtvs|{}" "vstd|{}" "vstd|$X" "vstd|$P" "vstd|$XP" "vstd|{\"graphOptimizationLevel\":\"basic\"}"; do node --experimental-strip-types --no-warnings light/mem.mjs "${o%%|*}" "${o#*|}"; done
