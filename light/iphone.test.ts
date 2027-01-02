@@ -81,6 +81,8 @@ beforeAll(async () => {
     if (mode) sent.push([mode, url.searchParams.get("after"), url.searchParams.has("doubt") && "doubt"].filter(Boolean).join(" "));
   });
   await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...a) { console.log("소리 냄", this.buffer?.duration.toFixed(2), "초"); return start.apply(this, a as []); };
     const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     const streams: MediaStream[] = ((window as never as { streams: MediaStream[] }).streams = []);
     navigator.mediaDevices.getUserMedia = async (want) => { const stream = await open(want); streams.push(stream); return stream; };
@@ -121,10 +123,14 @@ test("iPhone처럼 연 화면에서 줄인 판을 받아 켜고 말한다", asyn
   await page.waitForTimeout(12_000);
   await page.screenshot({ path: "/tmp/x.png" });
   console.log("말한 뒤", mb(), "MB, 가장 클 때", peak, "MB");
+  peak = 0;
+  await page.goto(`http://localhost:${PORT}/#/`);
   await page.reload();
   const again = Date.now();
-  await head.getByText("켜짐").waitFor({ timeout: 60_000 });
+  await page.waitForSelector(".hands-free");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("madi-butler-light-starting")), { timeout: 30_000, interval: 100 }).toBe("1");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("madi-butler-light-starting")), { timeout: 30_000, interval: 100 }).toBeNull();
   clearInterval(watch);
-  console.log("다시 열어 켜짐", Date.now() - again, "ms");
-  expect(asked.length).toBe(files);
-}, 180_000);
+  console.log("다시 열어 켜짐", Date.now() - again, "ms, 가장 클 때", peak, "MB", await page.evaluate(() => localStorage.getItem("madi-butler-light")));
+  expect([asked.length, await page.evaluate(() => localStorage.getItem("madi-butler-light"))]).toEqual([files, "on"]);
+}, 150_000);

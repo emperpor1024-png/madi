@@ -110,10 +110,11 @@ async function start(file: (key: File) => Promise<Uint8Array<ArrayBuffer>>, gpu:
     sessions.push(session);
     return session;
   };
-  const duration = await open("duration");
-  const textEncoder = await open("text");
+  // 큰 것부터 열면 그때 쓰고 비운 자리를 작은 것들이 이어 쓴다(258MB에서 225MB로 줄었다).
   const vector = await open("vector");
   const vocoder = await open("sound");
+  const textEncoder = await open("text");
+  const duration = await open("duration");
   const run = async (session: Ort.InferenceSession, feeds: Record<string, Ort.Tensor>) => (await session.run(feeds))[session.outputNames[0]!]!;
 
   const rate = config.ae.sample_rate;
