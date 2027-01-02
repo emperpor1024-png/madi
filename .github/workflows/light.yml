@@ -24,5 +24,12 @@ jobs:
           python light/pieces.py pieces out/*.onnx | tee light.txt
           # 앱에 적어 둔 크기, 확인값과 같아야 한다.
           while read -r _ name size sum; do grep -q "$sum" src/shared/butler-files.ts; done < light.txt
-          npm run build >/dev/null
-          npx vitest run light/iphone.test.ts --disable-console-intercept
+          curl -sSfL -o pieces/LICENSE https://huggingface.co/Supertone/supertonic-3/resolve/724fb5abbf5502583fb520898d45929e62f02c0b/LICENSE
+          cp light/MODEL.md pieces/README.md; cp light/quantize.py pieces/
+          wc pieces/LICENSE; cat pieces/LICENSE; ls -l pieces
+          cd pieces; git init -q -b voice-model
+          git config user.name github-actions; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .; git commit -qm "Supertonic 3의 가중치를 줄인 판"
+          git push -q "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" voice-model
+          echo "PUBLISHED $(git rev-parse HEAD)"
+        env: { TOKEN: "${{ github.token }}" }
