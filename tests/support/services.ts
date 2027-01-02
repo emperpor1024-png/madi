@@ -180,6 +180,10 @@ export function fakeServices() {
       }
       // 큰 파일은 다른 주소로 넘겨주고, 거기서 조각을 준다.
       if (url.hostname === "huggingface.co") return new Response(null, { status: 302, headers: { location: `https://cdn.hf.co${url.pathname}` } });
+      if (url.hostname === "raw.githubusercontent.com") {
+        state.ranges.push(url.pathname.split("/").pop()!);
+        return new Response("light piece");
+      }
       if (url.hostname === "cdn.hf.co") {
         state.ranges.push(request.headers.get("range")!);
         return new Response("piece", { status: state.rangeStatus });

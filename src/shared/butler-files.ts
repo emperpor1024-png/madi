@@ -32,10 +32,10 @@ const LIGHT_MODEL = "https://raw.githubusercontent.com/emperpor1024-png/madi/LIG
 const light = (name: string, bytes: number, sha256: string): Sized => ({ url: `${LIGHT_MODEL}/${name}`, bytes, sha256, split: true });
 export const LIGHT_PARTS: Record<Part, Sized> = {
   ...PARTS,
-  duration: light("duration_predictor.onnx", 1, "LIGHT_DURATION"),
-  text: light("text_encoder.onnx", 1, "LIGHT_TEXT"),
-  vector: light("vector_estimator.onnx", 1, "LIGHT_VECTOR"),
-  sound: light("vocoder.onnx", 1, "LIGHT_SOUND"),
+  duration: light("duration_predictor.onnx", 1_187_680, "8dc4d0583c785865bbcdcdbe969e2a3a5406874a6840978479d32b771ea506bd"),
+  text: light("text_encoder.onnx", 9_701_275, "31b246eb223a61ee40a0d48ea7e9fd2193a63b16940003210df7506007fc6a39"),
+  vector: light("vector_estimator.onnx", 65_668_807, "5e81c7d8417e2bec5edbb2c30dd02b56314c109962b16af5f8b5c50df7051924"),
+  sound: light("vocoder.onnx", 51_041_509, "d74d84d988672bf3404ab5cf524347c6f0d6d20bff134f3507551a57ab50fb71"),
 };
 
 /** 받은 파일이 우리가 정한 것이 아니거나 받지 못했다. 까닭을 앞에 적는다. */

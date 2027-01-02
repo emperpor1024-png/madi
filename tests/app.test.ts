@@ -863,6 +863,10 @@ test("목소리 파일은 정해 둔 것만 조각으로 대신 받아 준다", 
   expect(state.ranges.at(-1)).toBe("bytes=33554432-36416149");
   for (const path of ["/butler/full/text/9", "/butler/full/secret/0", "/butler/full/constructor/0", "/butler/full/text/x"]) expect((await h.call("GET", path)).status, path).toBe(404);
   expect(state.ranges).toHaveLength(2);
+  // 줄인 판은 조각마다 파일 하나다.
+  const light = await h.call("GET", "/butler/light/text/2");
+  expect([light.status, light.text, state.ranges.pop()]).toEqual([200, "light piece", "text_encoder.onnx.2"]);
+  expect((await h.call("GET", "/butler/light/text/3")).status).toBe(404);
   // 통째로 오면 흘려보내지 않는다.
   state.rangeStatus = 200;
   expect((await h.call("GET", "/butler/full/text/0")).status).toBe(502);

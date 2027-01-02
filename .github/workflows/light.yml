@@ -22,8 +22,7 @@ jobs:
       - run: |
           for n in duration_predictor text_encoder vector_estimator; do python light/quantize.py full out 8 $n & done; python light/quantize.py full out 16 vocoder & wait
           python light/pieces.py pieces out/*.onnx | tee light.txt
-          put() { sed -i "s/light(\"$1.onnx\", 1, \"[A-Z_]*\")/light(\"$1.onnx\", $2, \"$3\")/" src/shared/butler-files.ts; }
-          while read -r _ name size sum; do put "${name%.onnx}" "$size" "$sum"; done < light.txt
-          grep 'light("' src/shared/butler-files.ts
+          # 앱에 적어 둔 크기, 확인값과 같아야 한다.
+          while read -r _ name size sum; do grep -q "$sum" src/shared/butler-files.ts; done < light.txt
           npm run build >/dev/null
           npx vitest run light/iphone.test.ts --disable-console-intercept
